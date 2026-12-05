@@ -174,6 +174,7 @@ int ua_dsp_move_bus(struct ua_device *ua, u32 bus, u32 dsp)
 #define UA_DEV_APOLLO_TWIN_X_GEN2_B 0x3C
 #define UA_DEV_APOLLO_TWIN_X_GEN2_TB4 0x40
 #define UA_DEV_APOLLO_TWIN_X_GEN2_TB4_B 0x41
+#define UA_DEV_APOLLO_TWIN_X 0x99
 #define ATOMIC_INIT(v) { v }
 #define atomic_inc(a) ((a)->counter++)
 struct kernel_param { int unused; };
@@ -1292,6 +1293,9 @@ int main(void)
 	ua_strips_init(&dev);
 	assert(host.strips->state == UA_STRIPS_OFF);
 	assert(HAS("no verified analog input map for Other (device type 0x22)"));
+	/* the Twin X Gen 1 (retyped 0x99) has the Gen 2's input map */
+	assert(ua_strips_model_known(0x99) && ua_strips_model_known(0x3B));
+	assert(!ua_strips_model_known(0x22));
 
 	/* pool layout differs from the recipe's */
 	setup(0x1F);

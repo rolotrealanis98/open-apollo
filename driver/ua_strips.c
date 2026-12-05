@@ -80,7 +80,7 @@
 static bool input_strips;
 module_param(input_strips, bool, 0444);
 MODULE_PARM_DESC(input_strips,
-		 "EXPERIMENTAL: create the Console's Mic Input Strip on DSP 0 for every analog preamp input after a connect (and rebuild them after each rate change), as the macOS driver does, so the analog inputs reach the record channels, the monitor mix and the meters after a Linux cold start. Needs the strip modules in /lib/firmware/universal-audio/dsp/ (oa-assets firmware, from your own UA install) and an Apollo power-cycled with this driver loaded; strips another OS left are never touched. Apollo x4 and Twin X Gen 2 (default: off)");
+		 "EXPERIMENTAL: create the Console's Mic Input Strip on DSP 0 for every analog preamp input after a connect (and rebuild them after each rate change), as the macOS driver does, so the analog inputs reach the record channels, the monitor mix and the meters after a Linux cold start. Needs the strip modules in /lib/firmware/universal-audio/dsp/ (oa-assets firmware, from your own UA install) and an Apollo power-cycled with this driver loaded; strips another OS left are never touched. Apollo x4 and Twin X (Gen 1 and Gen 2) (default: off)");
 
 /*
  * Bring-up aid: send only the first N steps of each strip (1 code pages,
@@ -786,6 +786,13 @@ static const struct {
 	{ UA_DEV_APOLLO_TWIN_X_GEN2_B, 0, 0x18 },
 	{ UA_DEV_APOLLO_TWIN_X_GEN2_TB4, 0, 0x18 },
 	{ UA_DEV_APOLLO_TWIN_X_GEN2_TB4_B, 0, 0x18 },
+	/*
+	 * Twin X (Gen 1, retyped 0x99): devices/apollo-twin-x.json has the
+	 * Gen 2's input layout (ANALOG 1/2 on synch_in 0/1, VIRTUAL 1-8 on
+	 * 24-31), and a Duo's DSPs report the same pool geometry (code
+	 * 0xe0000, tops 0x9d1b8 / 0xc6ffe / 0x08ffe000).
+	 */
+	{ UA_DEV_APOLLO_TWIN_X, 0, 0x18 },
 };
 
 /* True when this driver can build the input strips for @device_type */
