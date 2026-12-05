@@ -4647,7 +4647,14 @@ static const struct snd_pcm_hardware ua_pcm_hw = {
 	.period_bytes_min = 256,
 	.period_bytes_max = UA_DMA_BUF_SIZE / 2,
 	.periods_min = 2,
-	.periods_max = 64,
+	/*
+	 * The buffer is pinned to the ring (8192 frames, ua_pcm_open()), so
+	 * periods_max sets the shortest period: 128 allows 64 frames, the
+	 * shortest the period timer serves at 48 kHz (1 ms floor,
+	 * ua_audio_set_timer()).  With 64 the floor was 128 frames, and a
+	 * PipeWire quantum of 64 re-opened the device on every graph change.
+	 */
+	.periods_max = 128,
 };
 
 /* Offer only the rate the other direction's hw_params fixed (one clock) */
