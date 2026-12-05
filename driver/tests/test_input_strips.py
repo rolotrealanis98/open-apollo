@@ -183,6 +183,16 @@ struct kernel_param_ops {
 	int (*get)(char *, const struct kernel_param *);
 };
 static int sysfs_emit(char *b, const char *fmt, ...) { (void)b; (void)fmt; return 0; }
+static int kstrtouint(const char *s, unsigned int base, unsigned int *v)
+{
+	char *end;
+	unsigned long n = strtoul(s, &end, (int)base);
+
+	if (end == s || (*end && *end != '\n') || n > 0xffffffffUL)
+		return -EINVAL;
+	*v = (unsigned int)n;
+	return 0;
+}
 struct ua_model_desc { unsigned int preamps; };
 static struct ua_model_desc x4_model = { 4 };
 static const struct ua_model_desc *ua_model_lookup(u32 t, const char **n)
@@ -873,7 +883,7 @@ def input_strip_addrs(n_mic, k_virtual):
     return addrs
 
 
-def expected_input(n_mic, k_virtual, synch):
+def expected_input(n_mic, k_virtual, synch, delay=0):
     a = input_strip_addrs(n_mic, k_virtual)
     inl = []
     for addr, (_, size) in zip(a, INPUT_ROWS):
@@ -887,20 +897,26 @@ def expected_input(n_mic, k_virtual, synch):
         if link:
             memspec += [a[link[0]] + link[1], a[j]]
     header = [0x00140009, a[0], 0x24, 0x40000000, 1, 1, 0x22, 1, 0x83e]
-    m0 = [0x00140000 | (2 + len(INPUT_M0)), a[1]] + INPUT_M0
+    # m0[16], the record delay (UA's capture: Medium, 0xc8): input_delay_comp
+    m0 = [0x00140000 | (2 + len(INPUT_M0)), a[1]] + INPUT_M0[:6] + [delay] + INPUT_M0[7:]
     words = memspec + header + m0
     return inl, struct.pack('<%dI' % len(words), *words), a
 
 
 def test_virtual_input_strip_words():
     """Virtual 1 and 2 after the four Mic strips: zero-fills, memspec,
-    header with pluginId 0x83E, the captured m0 block, SYNCH on DSP input
-    0x18 / 0x19, span and route, at the addresses after the Mic strips'."""
+    header with pluginId 0x83E, the captured m0 block with the record delay
+    of input_delay_comp (0 by default, at most 208 on these 256-word delay
+    lines), SYNCH on DSP input 0x18 / 0x19, span and route, at the
+    addresses after the Mic strips'."""
     inl0, dma0, a0 = expected_input(4, 0, 0x18)
     inl1, dma1, a1 = expected_input(4, 1, 0x19)
+    _, dma200, _ = expected_input(4, 0, 0x18, 200)
+    _, dma208, _ = expected_input(4, 0, 0x18, 208)
     assert a0[0] == 0x9d060 and a0[2] == 0x08ff5ec0 and a1[0] == 0x9d03a
     main = (c_words('want_inl0', inl0) + c_bytes('want_dma0', dma0) +
-            c_words('want_inl1', inl1) + c_bytes('want_dma1', dma1) + r"""
+            c_words('want_inl1', inl1) + c_bytes('want_dma1', dma1) +
+            c_bytes('want_dma200', dma200) + c_bytes('want_dma208', dma208) + r"""
 static void take_virtual(unsigned int k, u32 synch)
 {
 	static const u8 kinds[UA_STRIP_MAX] = {
@@ -932,6 +948,19 @@ int main(void)
 	take_virtual(5, 0x19);
 	assert(ni == ARRAY_SIZE(want_inl1) && !memcmp(inl, want_inl1, sizeof(want_inl1)));
 	assert(sl == sizeof(want_dma1) && !memcmp(stream, want_dma1, sl));
+	/* input_delay_comp: Medium as captured; Long held to the 256-word lines */
+	ua_strip_delay_comp = 200;
+	reset_take();
+	take_virtual(4, 0x18);
+	assert(sl == sizeof(want_dma200) && !memcmp(stream, want_dma200, sl));
+	ua_strip_delay_comp = 1000;
+	reset_take();
+	take_virtual(4, 0x18);
+	assert(sl == sizeof(want_dma208) && !memcmp(stream, want_dma208, sl));
+	ua_strip_delay_comp = 0;
+	assert(ua_strip_delay_capacity(0) == 256 && ua_strip_delay_capacity(208) == 256);
+	assert(ua_strip_delay_capacity(209) == 512 && ua_strip_delay_capacity(300) == 512);
+	assert(ua_strip_delay_capacity(1000) == 2048 && ua_strip_delay_capacity(2000) == 2048);
 	/* the layout check counts both kinds: 4 Mic and 8 Virtual fit */
 	assert(ua_strip_layout_check(size, base, scratch, 4, 8, &l) == 0);
 	assert(ua_strip_layout_check(size, base, scratch, 4, 0x4000, &l) ==
