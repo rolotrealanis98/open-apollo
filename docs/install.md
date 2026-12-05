@@ -189,6 +189,43 @@ Known issues:
 - K-Stereo, Studio D Chorus and the Hitsville EQ Mastering (stereo) are not offered. Lexicon 480L
   takes about 6 s to load.
 
+## Low latency
+
+Measured with a cable from Line Out 3 to Input 1 of an Apollo Twin X (Gen 1, Thunderbolt) at
+48 kHz, through PipeWire's JACK layer, the way a DAW records through an amp sim:
+
+| Buffer | Round trip | Reported to the DAW |
+|---|---|---|
+| 64 | 255 frames, 5.3 ms | 253 frames |
+| 32 | 191 frames, 4.0 ms | 189 frames |
+
+Three things set it:
+
+- **Input Delay Compensation** (Console: Settings, Hardware). It delays every input on its way
+  to the record channels so that a UAD plug-in with latency, inserted on one input in the Console,
+  stays in line with the others: Off 0, Short 100, Medium 200, Medium-Long 300 or Long 1000
+  samples on every input, round trip included. With `input_strips=1` the driver builds the input
+  strips with it (`input_delay_comp`, default **0, Off**); the Console's menu sets it (the driver
+  rebuilds the strips, a short gap in the inputs). Leave it Off unless you insert latent UAD
+  plug-ins in the Console. Virtual inputs are compensated by at most 208 samples. The daemon
+  writes it through the udev rule `70-ua-apollo-access.rules` (audio group); by hand:
+  `echo 200 | sudo tee /sys/module/ua_apollo/parameters/input_delay_comp`.
+- **32-sample buffers** need the period interrupt with a 0.5 ms floor (the default floor, 1 ms,
+  keeps the interrupt at 1 kHz and the shortest buffer at 64 at 48 kHz). In
+  `/etc/modprobe.d/`, for example `open-apollo-latency.conf`:
+
+  ```
+  options ua_apollo period_irq=1 period_irq_floor_us=500
+  ```
+
+  The Console's Buffer Size menu then offers 32. The driver refuses a period shorter than its
+  timer can serve at the stream's rate, so the menu, `clock.force-quantum` and `pw-jack -p` can't
+  ask for one.
+- **Reported latency.** The mixer daemon gives PipeWire the Apollo's own latency (converters, DSP
+  block, Input Delay Compensation, from the model's tables), so a DAW's recording offset is the
+  real round trip. Check it with `pw-cli e <Apollo node> ProcessLatency`, or in REAPER's
+  Audio device settings: at 32 it shows about 2.3/1.7 ms, not 0.7/0.8.
+
 ## Updating, reinstalling and uninstalling
 
 To update, pull the repository and run `bash scripts/setup.sh` again. setup always reinstalls
