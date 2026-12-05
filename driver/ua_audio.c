@@ -148,6 +148,32 @@ static bool frame_cfg_win;
 module_param(frame_cfg_win, bool, 0644);
 MODULE_PARM_DESC(frame_cfg_win,
 		 "FRAME_CFG per rate band: Windows values 0x0B/0x16/0x2C (on) or the kext's 8/0x10/0x20 (default: off)");
+/*
+ * period_irq_floor_us: the shortest period-timer interval.  The 1 ms
+ * default keeps the interrupt rate at the hrtimer's 1 kHz at most, as it
+ * always was; 500 lets a 32-frame period at 44.1/48 kHz (and 64 at
+ * 88.2/96) run on the interrupt.  ua_pcm_period_rule() refuses a period
+ * shorter than this floor (1 ms without the interrupt), so a stream can
+ * never get a period its wakeups cannot keep up with.
+ */
+static unsigned int period_irq_floor_us = 1000;
+module_param(period_irq_floor_us, uint, 0644);
+MODULE_PARM_DESC(period_irq_floor_us,
+		 "With period_irq=1: the shortest period-timer interval in microseconds, 250-1000 (default 1000, 48 frames at 48 kHz). 500 allows 32-frame periods at 44.1/48 kHz. Read at every hw_params and transport start");
+
+/*
+ * The shortest period, in frames at @rate, whose wakeups keep up: the
+ * period-timer floor (period_irq_floor_us) with the interrupt, else the
+ * hrtimer's 1 ms.  @irq: the period interrupt is in use.
+ */
+static unsigned int ua_period_floor_frames(unsigned int rate, bool irq)
+{
+	unsigned int us = irq ? clamp_val(READ_ONCE(period_irq_floor_us), 250, 1000) :
+				1000;
+
+	return DIV_ROUND_UP_ULL((u64)rate * us, 1000000);
+}
+
 static bool report_delay = true;
 module_param(report_delay, bool, 0644);
 MODULE_PARM_DESC(report_delay,
@@ -3517,10 +3543,10 @@ int ua_audio_reconnect(struct ua_device *ua)
  * period_irq=1 writes what the kext's one timer user writes, the interval
  * minus one (CUAD2AudioMixer::StartTransport → vtable +0xf0 =
  * SetPeriodicTimerIntervalInFrames(block - 1, 0), 12.0.0 x86 0xf958;
- * BUF_SIZE is frames - 1 too), with an interval of at least 1 ms: a
- * shorter period gets a multiple of itself and its stream stays on the
- * hrtimer (ua_period_irq_usable()), so the interrupt rate never exceeds
- * the hrtimer's 1 kHz.  Titan (x4, 2026-10-11) confirmed the counting at
+ * BUF_SIZE is frames - 1 too), with an interval of at least
+ * period_irq_floor_us (1 ms by default): a shorter period gets a multiple
+ * of itself and its stream stays on the hrtimer (ua_period_irq_usable()),
+ * so by default the interrupt rate never exceeds the hrtimer's 1 kHz.  Titan (x4, 2026-10-11) confirmed the counting at
  * 48, 96 and 192 kHz: with interval - 1 the interrupt keeps a fixed phase
  * against SAMPLE_POS over thousands of periods, with interval or
  * interval + 1 it drifts by a frame per period (the period_irq_cfg_adj
@@ -3529,7 +3555,7 @@ int ua_audio_reconnect(struct ua_device *ua)
 static void ua_audio_set_timer(struct ua_device *ua, unsigned int period)
 {
 	struct ua_audio *audio = &ua->audio;
-	unsigned int min = DIV_ROUND_UP(audio->sample_rate, 1000);
+	unsigned int min = ua_period_floor_frames(audio->sample_rate, true);
 	unsigned int frames = period;
 	u32 cfg;
 
@@ -4649,13 +4675,42 @@ static const struct snd_pcm_hardware ua_pcm_hw = {
 	.periods_min = 2,
 	/*
 	 * The buffer is pinned to the ring (8192 frames, ua_pcm_open()), so
-	 * periods_max sets the shortest period: 128 allows 64 frames, the
-	 * shortest the period timer serves at 48 kHz (1 ms floor,
-	 * ua_audio_set_timer()).  With 64 the floor was 128 frames, and a
-	 * PipeWire quantum of 64 re-opened the device on every graph change.
+	 * periods_max sets the shortest period: 256 allows 32 frames.  What
+	 * the period timer can serve at the stream's rate is narrower, and
+	 * ua_pcm_period_rule() holds the period to it (64 frames at 48 kHz
+	 * by default, 32 with period_irq_floor_us=500).  With periods_max 64
+	 * the floor was 128 frames, and a PipeWire quantum of 64 re-opened
+	 * the device on every graph change.
 	 */
-	.periods_max = 128,
+	.periods_max = 256,
 };
+
+/*
+ * A period no shorter than ua_period_floor_frames() at the lowest rate
+ * still possible.  The interrupt's floor is the limit only where the
+ * interrupt can serve the stream (period_irq=1 on v2 firmware); without it
+ * the stream wakes on the 1 ms hrtimer, and a shorter period would xrun
+ * at every wakeup.  A stream that falls back to the hrtimer later (the
+ * interrupt went silent) can still get a short period: that fallback is
+ * logged in /proc/asound/cardN/period_irq.
+ */
+static int ua_pcm_period_rule(struct snd_pcm_hw_params *params,
+			      struct snd_pcm_hw_rule *rule)
+{
+	struct snd_pcm_substream *sub = rule->private;
+	struct ua_device *ua = snd_pcm_substream_chip(sub);
+	const struct snd_interval *rate =
+		hw_param_interval_c(params, SNDRV_PCM_HW_PARAM_RATE);
+	struct snd_interval floor = {
+		.min = ua_period_floor_frames(rate->min,
+					      READ_ONCE(period_irq) && ua->fw_v2),
+		.max = UINT_MAX, .integer = 1,
+	};
+
+	return snd_interval_refine(hw_param_interval(params,
+						     SNDRV_PCM_HW_PARAM_PERIOD_SIZE),
+				   &floor);
+}
 
 /* Offer only the rate the other direction's hw_params fixed (one clock) */
 static int ua_pcm_rate_rule(struct snd_pcm_hw_params *params,
@@ -4739,6 +4794,8 @@ static int ua_pcm_open(struct snd_pcm_substream *sub)
 	 */
 	snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
 			    ua_pcm_rate_rule, sub, SNDRV_PCM_HW_PARAM_RATE, -1);
+	snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_SIZE,
+			    ua_pcm_period_rule, sub, SNDRV_PCM_HW_PARAM_RATE, -1);
 
 	spin_lock_irqsave(&audio->lock, flags);
 	if (sub->stream == SNDRV_PCM_STREAM_PLAYBACK)
@@ -6290,7 +6347,7 @@ void ua_audio_stop_period_timer(struct ua_device *ua)
  * timer_lock)?  It needs period_irq=1; the 64-vector interrupt block (the
  * timer is ISR_HI bit 30, which ua_enable_vector() only arms with fw_v2);
  * a running transport whose timer has not fallen silent; and a timer
- * interval of at least 1 ms that divides both the ring (8192 frames) and
+ * interval of at least period_irq_floor_us that divides both the ring (8192 frames) and
  * the period, so every period boundary in SAMPLE_POS falls on a timer
  * interrupt and the boundary test catches it at the first one after it.
  * And at least four periods in the ring: should the interrupt land just
@@ -6307,7 +6364,7 @@ static bool ua_period_irq_usable(struct ua_device *ua,
 
 	return READ_ONCE(period_irq) && ua->fw_v2 &&
 	       audio->transport_running && !audio->irq_dead &&
-	       timer && timer * 1000ULL >= audio->sample_rate &&
+	       timer && timer >= ua_period_floor_frames(audio->sample_rate, true) &&
 	       audio->buf_frame_size % timer == 0 &&
 	       period >= timer && period % timer == 0 &&
 	       period * 4 <= audio->buf_frame_size;
