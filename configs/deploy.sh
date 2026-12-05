@@ -73,6 +73,12 @@ echo "  -> /usr/share/alsa/ucm2/ua_apollo/HiFi*.conf (one per model)"
 ln -sf ../../ua_apollo/ua_apollo.conf /usr/share/alsa/ucm2/conf.d/ua_apollo/ua_apollo.conf
 echo "  -> /usr/share/alsa/ucm2/conf.d/ua_apollo/ua_apollo.conf (symlink)"
 
+# Step 3b: PulseAudio-client streams run asynchronously (see the file)
+echo "Installing pipewire-pulse stream config..."
+mkdir -p /etc/pipewire/pipewire-pulse.conf.d
+cp "$SCRIPT_DIR/pipewire/51-apollo-async-pulse-streams.conf" /etc/pipewire/pipewire-pulse.conf.d/
+echo "  -> /etc/pipewire/pipewire-pulse.conf.d/51-apollo-async-pulse-streams.conf"
+
 # Step 4: Install PipeWire I/O mapping setup script
 echo "Installing PipeWire I/O setup script..."
 SETUP_SCRIPT="$SCRIPT_DIR/pipewire/setup-apollo-io.sh"
@@ -165,7 +171,7 @@ echo ""
 echo "=== Deployment complete ==="
 echo ""
 echo "Next steps:"
-echo "  1. Restart audio:     systemctl --user restart pipewire wireplumber"
+echo "  1. Restart audio:     systemctl --user restart pipewire pipewire-pulse wireplumber"
 echo "  2. Mixer daemon:      systemctl --user enable --now ua-mixer-daemon.service"
 echo "  3. Set up I/O map:    apollo-setup-io"
 echo "  4. Verify:            wpctl status"
