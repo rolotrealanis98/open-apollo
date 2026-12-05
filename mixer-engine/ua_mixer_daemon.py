@@ -111,7 +111,7 @@ RUNTIME_PROPERTIES = {
     "/Progress": {"type": "string", "value": ""},
     # Properties not in device map but needed by UAD Console
     "/BufferSize": {"type": "int", "value": 256, "values": [
-        {"value": 32}, {"value": 64}, {"value": 128}, {"value": 256},
+        {"value": 64}, {"value": 128}, {"value": 256},
         {"value": 512}, {"value": 1024}, {"value": 2048}]},
     "/BufferSizeListChanged": {"type": "bool", "value": False},
     "/USBStreamingMode": {"type": "string", "value": "", "values": []},

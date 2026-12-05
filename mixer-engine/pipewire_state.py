@@ -28,6 +28,9 @@ import shutil
 import subprocess
 
 PREFIX = "/openapollo/pipewire"
+# The shortest period the driver runs (ua_pcm_hw periods_max): a forced
+# quantum below it makes PipeWire re-open the Apollo on every graph change
+APOLLO_MIN_QUANTUM = 64
 WRITABLE = ("ForceQuantum", "ForceRate")
 _DEFAULTS = {
     "Available": ("bool", False), "Rate": ("int", 0), "Quantum": ("int", 0),
@@ -246,14 +249,14 @@ class PipeWireState:
     def force(self, name, value) -> dict | None:
         """Write ForceQuantum / ForceRate: the values to publish, or None
         when refused (no PipeWire, an invalid value, pw-metadata failed).
-        A quantum is 0 or a power of two within MinQuantum…MaxQuantum, a
-        rate 0 or one the Apollo clocks at."""
+        A quantum is 0 or a power of two within MinQuantum…MaxQuantum and
+        at least APOLLO_MIN_QUANTUM, a rate 0 or one the Apollo clocks at."""
         from hardware import VALID_SAMPLE_RATES
         n = _whole(value)
         if n is None:
             return None
         if name == "ForceQuantum":
-            lo = self.values.get("MinQuantum") or 32
+            lo = max(self.values.get("MinQuantum") or 32, APOLLO_MIN_QUANTUM)
             hi = self.values.get("MaxQuantum") or 8192
             ok = n == 0 or (n > 0 and n & (n - 1) == 0 and lo <= n <= hi)
             key, effective = "clock.force-quantum", "Quantum"

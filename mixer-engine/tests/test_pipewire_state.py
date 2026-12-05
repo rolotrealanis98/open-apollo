@@ -89,7 +89,7 @@ def test_force_quantum_and_rate_go_through_pw_metadata():
     assert s.force("ForceQuantum", 256) == {"ForceQuantum": 256, "Quantum": 256}
     assert calls == [{"hw": "pw-metadata", "args": ["clock.force-quantum", "256"]}]
     assert s.poll()["ForceQuantum"] == 256      # the fixture took it
-    for bad in (300, 16, 4096, True, "x", 256.5):
+    for bad in (300, 16, 32, 4096, True, "x", 256.5):
         assert s.force("ForceQuantum", bad) is None, bad
     assert s.force("ForceQuantum", "0") == {"ForceQuantum": 0}
     assert s.force("ForceRate", 96000.0) == {"ForceRate": 96000, "Rate": 96000}
