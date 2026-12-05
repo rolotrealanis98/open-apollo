@@ -118,23 +118,44 @@ fi
 if [ -f "$UDEV_DIR/60-thunderbolt-no-rtd3.rules" ]; then
     cp "$UDEV_DIR/60-thunderbolt-no-rtd3.rules" /etc/udev/rules.d/
     echo "  -> /etc/udev/rules.d/60-thunderbolt-no-rtd3.rules"
+    TB_RULE_NEW=1
 fi
 
 udevadm control --reload-rules 2>/dev/null || true
 # Re-apply permissions/ACLs to an already-present /dev/ua_apollo0
 udevadm trigger --action=change --name-match='/dev/ua_apollo*' 2>/dev/null || true
+# The Thunderbolt rule matches ACTION=="add" only: replay it on the bridges
+# and NHI already present, or it waits for the next boot
+if [ "${TB_RULE_NEW:-0}" = 1 ]; then
+    for tb_dev in 0x1136 0x1137; do
+        udevadm trigger --action=add --subsystem-match=pci \
+            --attr-match=vendor=0x8086 --attr-match=device="$tb_dev" 2>/dev/null || true
+    done
+fi
 echo "  udev rules reloaded"
 
 # Step 6: Mixer daemon as a systemd *user* unit (enabled per user by install.sh)
 echo "Installing mixer daemon user unit..."
 MIXER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)/mixer-engine"
 UNIT_SRC="$SCRIPT_DIR/systemd/ua-mixer-daemon.service"
+# The desktop user: the units are global (/etc/systemd/user) and the udev
+# rules start them through SYSTEMD_USER_WANTS in every user's manager, so on
+# a machine with a second logged-in user both would run a daemon and fight
+# over TCP 4710.  ConditionUser keeps it to this one.  SUDO_USER, else the
+# owner of the checkout (a root-owned checkout gets no condition).
+DAEMON_USER="${SUDO_USER:-}"
+if [ -z "$DAEMON_USER" ] || [ "$DAEMON_USER" = root ]; then
+    DAEMON_USER=$(stat -c %U "$MIXER_DIR" 2>/dev/null || echo "")
+    [ "$DAEMON_USER" = root ] && DAEMON_USER=""
+fi
+unit_sed=(-e "s|@MIXER_DIR@|$MIXER_DIR|g")
+[ -n "$DAEMON_USER" ] && unit_sed+=(-e "/^\[Unit\]/a ConditionUser=$DAEMON_USER")
 if [ -f "$UNIT_SRC" ] && [ -f "$MIXER_DIR/ua_mixer_daemon.py" ]; then
     mkdir -p /etc/systemd/user
-    sed "s|@MIXER_DIR@|$MIXER_DIR|g" "$UNIT_SRC" > /etc/systemd/user/ua-mixer-daemon.service
-    echo "  -> /etc/systemd/user/ua-mixer-daemon.service (runs $MIXER_DIR)"
+    sed "${unit_sed[@]}" "$UNIT_SRC" > /etc/systemd/user/ua-mixer-daemon.service
+    echo "  -> /etc/systemd/user/ua-mixer-daemon.service (runs $MIXER_DIR${DAEMON_USER:+, for $DAEMON_USER})"
     # Per-device template for a second Apollo (not enabled automatically)
-    sed "s|@MIXER_DIR@|$MIXER_DIR|g" "$SCRIPT_DIR/systemd/ua-mixer-daemon@.service" \
+    sed "${unit_sed[@]}" "$SCRIPT_DIR/systemd/ua-mixer-daemon@.service" \
         > /etc/systemd/user/ua-mixer-daemon@.service
 else
     echo "  Warning: mixer daemon unit or script not found, skipping"
