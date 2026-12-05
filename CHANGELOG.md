@@ -69,6 +69,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/status/PLUGINS.md` and the plug-in UI README.
 
 ### Fixed
+- The Console's Buffer Size menu follows the driver: it re-reads the list when the daemon pulses
+  `/BufferSizeListChanged` (as it does for sample rates and clock sources), and the daemon builds
+  the list before the first client connects. Before, the Console kept the list it read when it
+  connected, so 32 never appeared.
 - About 4.2 ms of hidden latency on every input with `input_strips=1`: the strips were built with
   UA's captured parameters, which carry Input Delay Compensation Medium (200 samples), and the
   Console's setting never reached them. Apollo Twin X loopback at 64: 9.5 ms → 5.3 ms. At 32:

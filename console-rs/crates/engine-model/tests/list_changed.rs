@@ -9,7 +9,7 @@ use rack::menu::PopupEntry;
 use rack::model::MixerModel;
 use rack::surfaces::popover::sample_rate_menu;
 use serde_json::json;
-use ua_engine::{MockEngine, MockOptions, Snapshot, Status};
+use ua_engine::{MockEngine, MockOptions, Property, Snapshot, Status};
 
 #[test]
 fn list_changed_pulses_reread_the_lists_and_grey_disabled_rates() {
@@ -58,4 +58,27 @@ fn list_changed_pulses_reread_the_lists_and_grey_disabled_rates() {
     assert_eq!(enabled(&m), [true, true, true, true, false, false]);
     server.push("/SampleRateListChanged", true);
     wait(&mut m, "rates enabled again", &|m| enabled(m) == [true; 6]);
+}
+
+#[test]
+fn buffer_size_list_changed_rereads_the_buffer_sizes() {
+    let p = format!("{}/../ua-engine/tests/fixtures/apollo-x4-12.0.0.snapshot.json", env!("CARGO_MANIFEST_DIR"));
+    let mut tree = Snapshot::load(p).unwrap().tree;
+    let sizes = |from: u32| json!([32u32, 64, 128, 256, 512, 1024, 2048].iter().filter(|q| **q >= from).map(|q| json!({"value": q})).collect::<Vec<_>>());
+    tree.set_property("/BufferSize", Property::from_json(&json!({"type": "int", "value": 64, "values": sizes(64)})));
+    tree.set_property("/BufferSizeListChanged", Property::from_json(&json!({"type": "bool", "value": false})));
+    let server = MockEngine::start(tree, MockOptions::default()).unwrap();
+    let mut m = EngineMixer::connect(server.endpoint(), false);
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut wait = |m: &mut EngineMixer, want: &[u32]| {
+        while m.engine_settings().buffer_sizes != want {
+            assert!(Instant::now() < end, "timed out waiting for {want:?}, have {:?}", m.engine_settings().buffer_sizes);
+            m.pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(&mut m, &[64, 128, 256, 512, 1024, 2048]);
+    server.set_values("/BufferSize", sizes(32));
+    server.push("/BufferSizeListChanged", true);
+    wait(&mut m, &[32, 64, 128, 256, 512, 1024, 2048]);
 }

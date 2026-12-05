@@ -848,6 +848,9 @@ class MixerDaemon:
         # next poll time and the running one
         self.pipewire = pipewire_state.PipeWireState()
         self._pw_next, self._pw_task = 0.0, None
+        # The /BufferSize menu as the driver allows it, before a client
+        # reads it (the 1 Hz poll keeps it current after rate changes)
+        self._publish_buffer_sizes()
         # Root /CueBusCount (Settings > CUE BUS COUNT) drives the device's
         # read-only CueBusCount and which CUE outputs are Active
         self.state.register_change_observer(
