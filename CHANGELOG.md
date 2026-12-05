@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `input_delay_comp` (driver, `input_strips=1`): the input strips' record delay, UA's Input Delay
   Compensation. Default 0 (Off). The Console's Settings menu sets it through the mixer daemon,
   and the driver rebuilds the strips with the new value. The udev rule `70-ua-apollo-access.rules`
-  gives the audio group write access. See docs/install.md, Low latency.
+  gives the audio group write access. See docs/low-latency.md.
 - `period_irq_floor_us` (driver, `period_irq=1`): the shortest period-timer interval, default
   1000 µs as before. 500 runs 32-frame periods at 44.1/48 kHz on the interrupt, and the Console's
   Buffer Size menu then offers 32 (`pipewire_state.apollo_min_quantum`).

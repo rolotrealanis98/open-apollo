@@ -71,7 +71,7 @@ anything done by hand.
 
   - `period_irq=1` serves the periods from the Apollo's timer interrupt. Without it, buffers of 64
     were not stable here.
-  - `period_irq_floor_us=500` allows buffers of 32 (see [Low latency](install.md#low-latency)).
+  - `period_irq_floor_us=500` allows buffers of 32 (see [Low latency](low-latency.md)).
 
 ### The Console is blank: a second mixer daemon on a multi-user machine
 
@@ -122,7 +122,8 @@ anything done by hand.
 ### Hybrid graphics: crackle from a monitor on the NVIDIA card
 
 These are not driver bugs: they come from the GPU setup. They are listed here because they look
-exactly like driver xruns.
+exactly like driver xruns. The settings are in
+[Low latency: graphics](low-latency.md#graphics-keep-frames-off-the-second-gpu).
 
 - **Monitor on the 3090, desktop composited on the iGPU.** This is a common setup that keeps the
   NVIDIA card's VRAM free for compute (here via `KWIN_DRM_DEVICES` and Mesa-only EGL/GLX in
@@ -159,7 +160,7 @@ path:
 | REAPER's reported latency at 32 | 0.7/0.8 ms (wrong) | 2.2/1.6 ms (2 frames under the real figure) |
 
 At 96 kHz, buffer 64 measured 227 frames (2.4 ms), clean. Details are in
-[Low latency](install.md#low-latency).
+[Low latency](low-latency.md).
 
 ## Known issues
 
