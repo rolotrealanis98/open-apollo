@@ -145,3 +145,81 @@ class TestDaemon:
         daemon.model_data = {}
         assert not daemon._refresh_latency()
         assert backend.mixer_params == []
+
+
+@pytest.fixture
+def params(monkeypatch, tmp_path):
+    """The driver's module parameters: files in a directory of their own."""
+    import pipewire_state
+    monkeypatch.setattr(pipewire_state, "DRIVER_PARAMS", str(tmp_path))
+
+    def put(**values):
+        for name, value in values.items():
+            (tmp_path / name).write_text(f"{value}\n")
+    return put
+
+
+class TestDriverDelayComp:
+    """input_strips=1: the driver builds the strips and their record delay
+    (input_delay_comp) is the Input Delay Compensation in the hardware."""
+
+    def test_driver_value_wins_at_start(self, daemon, tree, params):
+        params(input_strips="Y", input_delay_comp=0)
+        tree.set("/SampleRate/value", 48000)
+        tree.set("/MaxDelayComp/value", "Medium")
+        assert daemon._refresh_latency()
+        assert tree.get_value("/MaxDelayComp/value") == "Off"
+        # ADC 5 + DSP block 64 + 0 + 8: the 2-frame-close loopback figure
+        assert tree.get_value("/openapollo/latency/additional_input/value") == 77
+
+    def test_a_client_change_goes_to_the_driver(self, daemon, tree, params,
+                                                tmp_path):
+        params(input_strips="Y", input_delay_comp=0)
+        tree.set("/SampleRate/value", 48000)
+        daemon._refresh_latency()
+        tree.set("/MaxDelayComp/value", "Medium")
+        assert daemon._refresh_latency()
+        assert (tmp_path / "input_delay_comp").read_text() == "200\n"
+        assert tree.get_value("/MaxDelayComp/value") == "Medium"
+        assert tree.get_value("/openapollo/latency/additional_input/value") == 277
+
+    def test_without_write_access_it_goes_back(self, daemon, tree, params,
+                                               monkeypatch):
+        import pipewire_state
+        params(input_strips="Y", input_delay_comp=0)
+        monkeypatch.setattr(pipewire_state, "set_driver_delay_comp",
+                            lambda samples, root=None: False)
+        tree.set("/SampleRate/value", 48000)
+        daemon._refresh_latency()
+        tree.set("/MaxDelayComp/value", "Long")
+        daemon._refresh_latency()
+        assert tree.get_value("/MaxDelayComp/value") == "Off"
+        assert tree.get_value("/openapollo/latency/additional_input/value") == 77
+
+    def test_strips_left_by_another_os_keep_the_console_figure(
+            self, daemon, tree, params):
+        params(input_strips="N", input_delay_comp=0)
+        tree.set("/SampleRate/value", 48000)
+        tree.set("/MaxDelayComp/value", "Medium")
+        daemon._refresh_latency()
+        assert tree.get_value("/MaxDelayComp/value") == "Medium"
+        assert tree.get_value("/openapollo/latency/additional_input/value") == 277
+
+
+class TestBufferSizes:
+    def sizes(self, tree):
+        return [v["value"] for v in tree.get_prop_dict("/BufferSize")["values"]]
+
+    def test_32_only_where_the_driver_runs_it(self, daemon, tree, params):
+        tree.set("/SampleRate/value", 48000)
+        daemon._publish_buffer_sizes()
+        assert self.sizes(tree)[0] == 64            # 1 ms floor: 48 frames
+        params(period_irq="Y", period_irq_floor_us=500)
+        daemon._publish_buffer_sizes()
+        assert self.sizes(tree) == [32, 64, 128, 256, 512, 1024, 2048]
+        tree.set("/SampleRate/value", 96000)
+        daemon._publish_buffer_sizes()
+        assert self.sizes(tree)[0] == 64
+        params(period_irq="N")
+        daemon._publish_buffer_sizes()
+        assert self.sizes(tree)[0] == 128           # the hrtimer: 96 frames

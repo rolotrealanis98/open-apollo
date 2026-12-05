@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `input_delay_comp` (driver, `input_strips=1`): the input strips' record delay, UA's Input Delay
+  Compensation. Default 0 (Off). The Console's Settings menu sets it through the mixer daemon,
+  and the driver rebuilds the strips with the new value. The udev rule `70-ua-apollo-access.rules`
+  gives the audio group write access. See docs/low-latency.md.
+- `period_irq_floor_us` (driver, `period_irq=1`): the shortest period-timer interval, default
+  1000 µs as before. 500 runs 32-frame periods at 44.1/48 kHz on the interrupt, and the Console's
+  Buffer Size menu then offers 32 (`pipewire_state.apollo_min_quantum`).
+- The mixer daemon reports the Apollo's whole device latency to PipeWire (the nodes'
+  ProcessLatency: converters, DSP block and Input Delay Compensation from the model's tables),
+  so JACK clients and a DAW's recording offset see the real round trip. On an Apollo Twin X it
+  is within 2 frames of a cable loopback. It is set again after a PipeWire restart.
 - Plug-in mapper: the Oxford Envolution maps, on the VSTPluginMain route like the other Sonnox JUCE
   plug-ins (`vstmain_profiles.KNOWN`); its processor's latency, 22 samples, is checked at mapping
   time (#127).
@@ -58,6 +69,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/status/PLUGINS.md` and the plug-in UI README.
 
 ### Fixed
+- The Console's Buffer Size menu follows the driver: it re-reads the list when the daemon pulses
+  `/BufferSizeListChanged` (as it does for sample rates and clock sources), and the daemon builds
+  the list before the first client connects. Before, the Console kept the list it read when it
+  connected, so 32 never appeared.
+- About 4.2 ms of hidden latency on every input with `input_strips=1`: the strips were built with
+  UA's captured parameters, which carry Input Delay Compensation Medium (200 samples), and the
+  Console's setting never reached them. Apollo Twin X loopback at 64: 9.5 ms → 5.3 ms. At 32:
+  8.1 ms → 4.0 ms.
+- The driver refuses a period shorter than its wakeups can serve at the stream's rate
+  (`ua_pcm_period_rule`). For example, 64 frames at 96 kHz on the 1 ms hrtimer used to xrun at
+  every wakeup.
 - Plug-in mapper: a plug-in that `vstmain_profiles.KNOWN` describes is mapped by that generator
   when it has no known-good entry; its JUCE structure sent it to the `dspaudioprocessor` one,
   so `--all` could not map Ocean Way Studios.

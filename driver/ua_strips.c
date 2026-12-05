@@ -80,7 +80,7 @@
 static bool input_strips;
 module_param(input_strips, bool, 0444);
 MODULE_PARM_DESC(input_strips,
-		 "EXPERIMENTAL: create the Console's Mic Input Strip on DSP 0 for every analog preamp input after a connect (and rebuild them after each rate change), as the macOS driver does, so the analog inputs reach the record channels, the monitor mix and the meters after a Linux cold start. Needs the strip modules in /lib/firmware/universal-audio/dsp/ (oa-assets firmware, from your own UA install) and an Apollo power-cycled with this driver loaded; strips another OS left are never touched. Apollo x4 and Twin X Gen 2 (default: off)");
+		 "EXPERIMENTAL: create the Console's Mic Input Strip on DSP 0 for every analog preamp input after a connect (and rebuild them after each rate change), as the macOS driver does, so the analog inputs reach the record channels, the monitor mix and the meters after a Linux cold start. Needs the strip modules in /lib/firmware/universal-audio/dsp/ (oa-assets firmware, from your own UA install) and an Apollo power-cycled with this driver loaded; strips another OS left are never touched. Apollo x4 and Twin X (Gen 1 and Gen 2) (default: off)");
 
 /*
  * Bring-up aid: send only the first N steps of each strip (1 code pages,
@@ -165,6 +165,48 @@ static const struct kernel_param_ops ua_strips_rebuild_ops = {
 module_param_cb(input_strips_rebuild, &ua_strips_rebuild_ops, NULL, 0644);
 MODULE_PARM_DESC(input_strips_rebuild,
 		 "With input_strips=1, test aid: write anything to take the live strips down and build them again (counts the requests)");
+
+/*
+ * input_delay_comp: the strips' record delay in samples, UA's Input Delay
+ * Compensation (Console Settings: Off 0, Short 100, Medium 200,
+ * Medium-Long 300, Long 1000).  It delays every input on its way to the
+ * record channels so that a UAD plug-in with latency inserted on one input
+ * stays aligned with the others; it is real latency on every input, the
+ * whole round trip included.  UA's captured strip parameters carry
+ * Medium (200), which put 200 samples (4.2 ms at 48 kHz) on an Apollo
+ * Twin X loopback that the Console's setting never took off.  Default 0:
+ * no compensation, the shortest round trip.  Writing it rebuilds the live
+ * strips with the new value (a short gap in the inputs); the mixer daemon
+ * reads it for the latency it reports to PipeWire.
+ */
+#define UA_STRIP_DELAY_COMP_MAX	2000	/* + 48 fits the 2048-word delay lines */
+static unsigned int input_delay_comp;
+static int ua_delay_comp_set(const char *val, const struct kernel_param *kp)
+{
+	unsigned int v;
+	int ret = kstrtouint(val, 0, &v);
+
+	if (ret)
+		return ret;
+	if (v > UA_STRIP_DELAY_COMP_MAX)
+		return -EINVAL;
+	if (v != READ_ONCE(input_delay_comp)) {
+		WRITE_ONCE(input_delay_comp, v);
+		atomic_inc(&ua_strips_rebuilds);
+	}
+	return 0;
+}
+static int ua_delay_comp_get(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%u\n", READ_ONCE(input_delay_comp));
+}
+static const struct kernel_param_ops ua_delay_comp_ops = {
+	.set = ua_delay_comp_set,
+	.get = ua_delay_comp_get,
+};
+module_param_cb(input_delay_comp, &ua_delay_comp_ops, NULL, 0644);
+MODULE_PARM_DESC(input_delay_comp,
+		 "With input_strips=1: Input Delay Compensation, the record delay of every input strip in samples (0-2000; UA's Off 0, Short 100, Medium 200, Medium-Long 300, Long 1000). Default 0. Writing it rebuilds the live strips");
 
 bool ua_strips_wanted(void)
 {
@@ -534,6 +576,24 @@ static void ua_strip_dma(struct ua_xact *x, const u32 *w, unsigned int n)
 static unsigned int ua_strip_params_mode;
 /* input_strips_route, copied in by ua_strips_init() */
 static u32 ua_strip_route = 0x1ffff;
+/* input_delay_comp, copied in when a pass is armed (ua_strips_connected()) */
+static unsigned int ua_strip_delay_comp;
+
+/*
+ * The delay lines' active capacity (m0 word 5) for a record delay of @d:
+ * UA's 256 while the delay and the 48-sample margin fit (Off to Medium),
+ * else the next power of two, at most the 2048-word lines.  The same rule
+ * ua_strips_delay() enforces.
+ */
+#define UA_STRIP_INPUT_DELAY_MAX	(256u - 48)
+static u32 ua_strip_delay_capacity(unsigned int d)
+{
+	u32 cap = 256;
+
+	while (cap < d + 48 && cap < 2048)
+		cap <<= 1;
+	return cap;
+}
 
 static const u32 ua_strip_usb_m0a[18] = {
 	0x0f1f7fe4, 0x40000000, 0x00000001, 0x00000001, 0x00000004, 0x00000100,
@@ -651,6 +711,13 @@ static int ua_strip_build(struct ua_xact *x, const u32 addr[UA_STRIP_PRIV],
 		w[n++] = addr[1];
 		for (j = 0; j < ARRAY_SIZE(ua_strip_usb_m0a); j++)
 			w[n++] = ua_strip_usb_m0a[j];
+		/*
+		 * One masked WRITE: [0] the skip mask, then m0[0, 1, 2, 4,
+		 * 5, 16, ...]; [5] the delay capacity, [6] the record delay
+		 * (Medium, 200, in the capture): input_delay_comp's
+		 */
+		w[n - 18 + 5] = ua_strip_delay_capacity(ua_strip_delay_comp);
+		w[n - 18 + 6] = ua_strip_delay_comp;
 		if (!cap) {
 			w[n - 18 + 11] = r->k;
 			w[n - 18 + 12] = r->f;
@@ -699,6 +766,17 @@ static int ua_strip_build(struct ua_xact *x, const u32 addr[UA_STRIP_PRIV],
 		w[n++] = r->dc[j];
 	for (j = 0; j < 8; j++)
 		w[n++] = r->lowcut[j];
+	/* The recipe leaves the delay lines off: on only with a record delay */
+	if (ua_strip_delay_comp) {
+		w[n++] = UA_STRIP_OP(UA_STRIP_OP_WRITE, 4);
+		w[n++] = addr[1] + 5;
+		w[n++] = 0;
+		w[n++] = ua_strip_delay_capacity(ua_strip_delay_comp);
+		w[n++] = UA_STRIP_OP(UA_STRIP_OP_WRITE, 4);
+		w[n++] = addr[1] + 16;
+		w[n++] = 0;
+		w[n++] = ua_strip_delay_comp;
+	}
 	ua_strip_dma(x, w, n);
 start:
 	return ua_strip_build_start(x, addr[0], synch, steps);
@@ -714,7 +792,7 @@ static int ua_strip_build_input(struct ua_xact *x,
 				const u32 addr[UA_STRIP_INPUT_PRIV], u32 synch,
 				unsigned int steps)
 {
-	u32 w[2 * UA_STRIP_INPUT_PRIV];
+	u32 w[2 * UA_STRIP_INPUT_PRIV], m0[ARRAY_SIZE(ua_strip_input_m0)];
 	unsigned int j;
 	int ret;
 
@@ -739,8 +817,15 @@ static int ua_strip_build_input(struct ua_xact *x,
 	if (steps && steps <= 4)
 		return x->err;
 
-	ua_strip_build_block(x, addr[1], ua_strip_input_m0,
-			     ARRAY_SIZE(ua_strip_input_m0));
+	/*
+	 * The same masked layout as the Mic strip's: [5] capacity, [6]
+	 * delay.  Its delay lines are 256 words (ua_strip_input_rows), so a
+	 * Virtual input is compensated by at most 208 samples (Medium)
+	 */
+	memcpy(m0, ua_strip_input_m0, sizeof(m0));
+	m0[6] = min(ua_strip_delay_comp, UA_STRIP_INPUT_DELAY_MAX);
+	m0[5] = ua_strip_delay_capacity(m0[6]);
+	ua_strip_build_block(x, addr[1], m0, ARRAY_SIZE(m0));
 	return ua_strip_build_start(x, addr[0], synch, steps);
 }
 
@@ -786,6 +871,13 @@ static const struct {
 	{ UA_DEV_APOLLO_TWIN_X_GEN2_B, 0, 0x18 },
 	{ UA_DEV_APOLLO_TWIN_X_GEN2_TB4, 0, 0x18 },
 	{ UA_DEV_APOLLO_TWIN_X_GEN2_TB4_B, 0, 0x18 },
+	/*
+	 * Twin X (Gen 1, retyped 0x99): devices/apollo-twin-x.json has the
+	 * Gen 2's input layout (ANALOG 1/2 on synch_in 0/1, VIRTUAL 1-8 on
+	 * 24-31), and a Duo's DSPs report the same pool geometry (code
+	 * 0xe0000, tops 0x9d1b8 / 0xc6ffe / 0x08ffe000).
+	 */
+	{ UA_DEV_APOLLO_TWIN_X, 0, 0x18 },
 };
 
 /* True when this driver can build the input strips for @device_type */
@@ -1312,6 +1404,7 @@ void ua_strips_connected(struct ua_device *ua)
 		return;
 	st->state = UA_STRIPS_ARMED;
 	st->armed = jiffies;
+	ua_strip_delay_comp = READ_ONCE(input_delay_comp);
 	queue_delayed_work(system_wq, &h->work,
 			   msecs_to_jiffies(UA_STRIPS_SETTLE_MS));
 }
@@ -1937,6 +2030,9 @@ void ua_strips_proc(struct ua_device *ua, struct snd_info_buffer *buf)
 		    input_strips_mask, input_strips_virtual,
 		    st->form == UA_STRIP_FORM_SDK ? "sdk" : "recipe",
 		    ua_strips_state_name(st->state));
+	snd_iprintf(buf, "  input delay comp %u samples (Virtual inputs %u)\n",
+		    ua_strip_delay_comp,
+		    min(ua_strip_delay_comp, UA_STRIP_INPUT_DELAY_MAX));
 	if (st->state == UA_STRIPS_OFF) {
 		snd_iprintf(buf, "  disabled: %s\n", st->off_why);
 		return;

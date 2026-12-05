@@ -146,6 +146,7 @@ paths_of() {
             PATHS=("$ROOT"/etc/wireplumber/main.lua.d/51-ua-apollo.lua
                    "$ROOT"/etc/wireplumber/wireplumber.conf.d/51-ua-apollo.conf
                    "$ROOT"/etc/pipewire/pipewire-pulse.conf.d/50-apollo-pulse-rules.conf
+                   "$ROOT"/etc/pipewire/pipewire-pulse.conf.d/51-apollo-async-pulse-streams.conf
                    "$ROOT"/etc/pipewire/pipewire.conf.d/10-apollo.conf
                    "$ROOT"/etc/pipewire/pipewire.conf.d/90-disable-apollo.conf
                    "$ROOT"/usr/share/alsa/ucm2/ua_apollo

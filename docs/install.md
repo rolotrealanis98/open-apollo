@@ -189,6 +189,11 @@ Known issues:
 - K-Stereo, Studio D Chorus and the Hitsville EQ Mastering (stereo) are not offered. Lexicon 480L
   takes about 6 s to load.
 
+## Low latency
+
+Buffers of 32, Input Delay Compensation, the latency reported to your DAW, and the graphics and
+desktop-audio settings that keep small buffers clean: see [Low latency](low-latency.md).
+
 ## Updating, reinstalling and uninstalling
 
 To update, pull the repository and run `bash scripts/setup.sh` again. setup always reinstalls
@@ -274,6 +279,9 @@ account, plug-in names or files. Leave it out with the wizard's second box or
 `--no-plugin-report`. The fields are listed in [install-report.md](install-report.md).
 
 ## Troubleshooting
+
+A worked example of most of what follows, from a failed build to 4 ms round trips on a Clang-built
+kernel with hybrid graphics: [Apollo Twin X Gen 1 on CachyOS](twin-x-gen1-cachyos.md).
 
 | Symptom | What to do |
 |---|---|

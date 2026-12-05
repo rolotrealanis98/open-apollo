@@ -111,7 +111,7 @@ RUNTIME_PROPERTIES = {
     "/Progress": {"type": "string", "value": ""},
     # Properties not in device map but needed by UAD Console
     "/BufferSize": {"type": "int", "value": 256, "values": [
-        {"value": 32}, {"value": 64}, {"value": 128}, {"value": 256},
+        {"value": 64}, {"value": 128}, {"value": 256},
         {"value": 512}, {"value": 1024}, {"value": 2048}]},
     "/BufferSizeListChanged": {"type": "bool", "value": False},
     "/USBStreamingMode": {"type": "string", "value": "", "values": []},
@@ -837,10 +837,20 @@ class MixerDaemon:
         self._latency_key = None
         self._latency_fig: dict | None = None
         self._adc_comp_sent: tuple | None = None
+        # /MaxDelayComp as last matched with the driver's input_delay_comp
+        # (_driver_delay_comp), and the PipeWire node latency last sent
+        # (_sync_pw_latency): figures, next check time, running task
+        self._mdc_label: str | None = None
+        self._mdc_refused = False
+        self._pw_lat_sent: tuple | None = None
+        self._pw_lat_next, self._pw_lat_task = 0.0, None
         # /openapollo/pipewire/* (pipewire_state.py): the last poll, the
         # next poll time and the running one
         self.pipewire = pipewire_state.PipeWireState()
         self._pw_next, self._pw_task = 0.0, None
+        # The /BufferSize menu as the driver allows it, before a client
+        # reads it (the 1 Hz poll keeps it current after rate changes)
+        self._publish_buffer_sizes()
         # Root /CueBusCount (Settings > CUE BUS COUNT) drives the device's
         # read-only CueBusCount and which CUE outputs are Active
         self.state.register_change_observer(
@@ -2269,8 +2279,10 @@ class MixerDaemon:
             return False
         rate = self.state.get_value("/SampleRate/value")
         board = self.state.get_value("/devices/0/AnalogBoardID/value")
-        mdc = MAX_DELAY_COMP_SAMPLES.get(
-            str(self.state.get_value("/MaxDelayComp/value")), 0)
+        mdc = self._driver_delay_comp()
+        if mdc is None:
+            mdc = MAX_DELAY_COMP_SAMPLES.get(
+                str(self.state.get_value("/MaxDelayComp/value")), 0)
         key = (rate, board, mdc)
         changed = False
         if key != self._latency_key or force:
@@ -2305,7 +2317,78 @@ class MixerDaemon:
             if router._set_other(ADC_DELAY_COMP_PARAM, fig["adc_comp"],
                                  what="ADC delay comp"):
                 self._adc_comp_sent = sent
+        self._sync_pw_latency()
         return changed
+
+    def _driver_delay_comp(self) -> int | None:
+        """The input strips' record delay in samples when this driver builds
+        them (pipewire_state.driver_delay_comp), keeping /MaxDelayComp and
+        the driver's input_delay_comp in step; None when the strips are not
+        the driver's or the native plug-in backend owns the compensation.
+
+        At start the driver's value wins (its default is Off, the shortest
+        round trip; the module option sets another).  A client's change of
+        /MaxDelayComp is written to the driver, which rebuilds the strips
+        with it; where the daemon may not write it (no udev rule giving the
+        audio group access), /MaxDelayComp goes back to the driver's."""
+        native = getattr(self, "_native_plugin_backend", None)
+        if getattr(native, "compensation_supported", False):
+            return None
+        drv = pipewire_state.driver_delay_comp()
+        if drv is None or not self.state.path_exists("/MaxDelayComp/value"):
+            return drv
+        label = str(self.state.get_value("/MaxDelayComp/value"))
+        drv_label = next((k for k, v in MAX_DELAY_COMP_SAMPLES.items()
+                          if v == drv), None)
+        if self._mdc_label is not None and label != self._mdc_label \
+                and label in MAX_DELAY_COMP_SAMPLES:
+            want = MAX_DELAY_COMP_SAMPLES[label]
+            if want == drv or pipewire_state.set_driver_delay_comp(want):
+                log.info("Input Delay Compensation %s: the driver's input "
+                         "strips now delay %d samples", label, want)
+                self._mdc_label = label
+                return want
+            if not self._mdc_refused:
+                self._mdc_refused = True
+                log.warning("Input Delay Compensation %s not applied: no "
+                            "write access to %s/input_delay_comp (install "
+                            "configs/udev/70-ua-apollo-access.rules)", label,
+                            pipewire_state.DRIVER_PARAMS)
+        if drv_label is not None and drv_label != label:
+            self._push_to_clients("/MaxDelayComp", drv_label)
+        self._mdc_label = drv_label if drv_label is not None else label
+        return drv
+
+    def _sync_pw_latency(self):
+        """Hand the device's own latency (additional_input/output, frames)
+        to PipeWire as the Apollo nodes' ProcessLatency, so its clients'
+        port latency (JACK latency ranges, a DAW's recording offset) is the
+        measured round trip instead of the buffers alone.  In a thread,
+        when the figures change and every 5 s (a PipeWire restart resets
+        the nodes to WirePlumber's figures)."""
+        fig = self._latency_fig
+        if not fig or (self._pw_lat_task and not self._pw_lat_task.done()):
+            return
+        want = (fig["additional_input"], fig["additional_output"])
+        now = time.monotonic()
+        if want == self._pw_lat_sent and now < self._pw_lat_next:
+            return
+        self._pw_lat_next = now + 5.0
+        card = (find_apollo_card(self.hw_router.backend.device_path)
+                if self.hw_router else None)
+
+        async def sync():
+            done = await asyncio.to_thread(self.pipewire.sync_latency, card,
+                                           *want)
+            self._pw_lat_sent = want
+            if done:
+                log.info("PipeWire node latency: capture %d, playback %d "
+                         "frames (nodes %s)", want[0], want[1],
+                         ", ".join(str(n) for n, _ in done))
+        try:
+            self._pw_lat_task = asyncio.get_running_loop().create_task(sync())
+        except RuntimeError:
+            pass        # no event loop (tests driving it directly)
 
     # ── Device status from GET_SYSTEM_INFO / the transport ──────────
 
@@ -2438,8 +2521,28 @@ class MixerDaemon:
         self._poll_driver_rate()
         self._poll_transport()
         self._poll_buffer_size()
+        self._publish_buffer_sizes()
         self._refresh_latency()
         self._poll_pipewire()
+
+    def _publish_buffer_sizes(self):
+        """The /BufferSize menu: the powers of two from the shortest quantum
+        the driver runs at the current rate (pipewire_state.
+        apollo_min_quantum: 32 at 48 kHz with period_irq_floor_us=500, else
+        64) up to 2048.  /BufferSizeListChanged is pulsed when it changes."""
+        prop = self.state.get_prop_dict("/BufferSize")
+        if prop is None:
+            return
+        lo = pipewire_state.apollo_min_quantum(
+            self.state.get_value("/SampleRate/value"))
+        sizes = [{"value": q} for q in (32, 64, 128, 256, 512, 1024, 2048)
+                 if q >= lo]
+        if prop.get("values") == sizes:
+            return
+        self.state.update_property("/BufferSize", {"values": sizes})
+        for flag in (True, False):
+            self._push_to_clients("/BufferSizeListChanged", flag)
+        self.state._dirty.pop("/BufferSizeListChanged/value", None)
 
     def _poll_buffer_size(self):
         """/BufferSize follows the period size of the Apollo's running
