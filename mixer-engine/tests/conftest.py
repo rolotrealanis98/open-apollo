@@ -185,6 +185,16 @@ def _no_user_ua_catalogue(_absent_ua_catalogue, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_driver_params(tmp_path_factory, monkeypatch):
+    """Tests never read (or write) the developer's loaded ua_apollo module
+    parameters: an empty directory stands in for
+    /sys/module/ua_apollo/parameters unless a test fills it."""
+    import pipewire_state
+    monkeypatch.setattr(pipewire_state, "DRIVER_PARAMS",
+                        str(tmp_path_factory.mktemp("ua_apollo_params")))
+
+
+@pytest.fixture(autouse=True)
 def _no_live_pipewire_rate(monkeypatch):
     """Clock tests must not reconfigure the developer's live audio server.
 

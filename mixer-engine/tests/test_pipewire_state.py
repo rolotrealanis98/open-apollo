@@ -183,3 +183,80 @@ def test_daemon_polls_only_while_subscribed():
     assert d.state.get_value("/openapollo/pipewire/Xruns/value") == 9
     asyncio.run(tick())                 # not again within 2 s
     assert d.pipewire.poll.call_count == 1
+
+
+def test_min_quantum_follows_the_period_timer_floor():
+    params = {}
+    read = params.get
+    assert pw.apollo_min_quantum(48000, read) == 64      # no driver: 1 ms
+    params.update(period_irq="Y", period_irq_floor_us="500")
+    assert pw.apollo_min_quantum(48000, read) == 32
+    assert pw.apollo_min_quantum(44100, read) == 32
+    assert pw.apollo_min_quantum(96000, read) == 64
+    assert pw.apollo_min_quantum("x", read) == 32         # 48 kHz assumed
+    params["period_irq_floor_us"] = "100"                 # clamped to 250
+    assert pw.apollo_min_quantum(192000, read) == 64
+    params["period_irq"] = "N"                            # the hrtimer's 1 ms
+    assert pw.apollo_min_quantum(48000, read) == 64
+
+
+def test_force_quantum_32_needs_the_short_floor(tmp_path, monkeypatch):
+    monkeypatch.setattr(pw, "DRIVER_PARAMS", str(tmp_path))
+    s, calls = state()
+    s.poll()
+    assert s.force("ForceQuantum", 32) is None
+    (tmp_path / "period_irq").write_text("Y\n")
+    (tmp_path / "period_irq_floor_us").write_text("500\n")
+    assert s.force("ForceQuantum", 32) == {"ForceQuantum": 32, "Quantum": 32}
+    assert calls == [{"hw": "pw-metadata", "args": ["clock.force-quantum", "32"]}]
+
+
+def test_driver_delay_comp(tmp_path):
+    read = {"input_strips": "Y", "input_delay_comp": "200"}.get
+    assert pw.driver_delay_comp(read) == 200
+    assert pw.driver_delay_comp({"input_strips": "N", "input_delay_comp": "0"}.get) is None
+    assert pw.driver_delay_comp({"input_strips": "Y"}.get) is None   # older driver
+    (tmp_path / "input_delay_comp").write_text("0\n")
+    assert pw.set_driver_delay_comp(100, root=str(tmp_path))
+    assert (tmp_path / "input_delay_comp").read_text() == "100\n"
+    assert not pw.set_driver_delay_comp(100, root=str(tmp_path / "missing"))
+
+
+def node(i, name, cls, latency=None):
+    info = {"props": {"alsa.driver_name": "ua_apollo", "node.name": name,
+                      "media.class": cls}}
+    if latency is not None:
+        info["params"] = {"ProcessLatency": [latency]}
+    return {"id": i, "type": "PipeWire:Interface:Node", "info": info}
+
+
+def test_latency_updates_only_where_it_differs():
+    objs = [node(97, "alsa_output.x", "Audio/Sink",
+                 {"quantum": 0.0, "rate": 0, "ns": 166667}),
+            node(98, "alsa_input.x", "Audio/Source",
+                 {"quantum": 0.0, "rate": 77, "ns": 0}),
+            {"id": 5, "type": "PipeWire:Interface:Node",
+             "info": {"props": {"node.name": "other", "media.class": "Audio/Sink"}}}]
+    assert pw.latency_updates(objs, 77, 48) == [(97, 48)]
+    assert pw.latency_updates(objs, 277, 48) == [(97, 48), (98, 277)]
+    assert pw.latency_updates([node(1, "a", "Audio/Source")], 77, 48) == [(1, 77)]
+    assert pw.latency_updates(None, 77, 48) == []
+
+
+def test_sync_latency_sets_process_latency_with_pw_cli():
+    dump = json.dumps([node(97, "alsa_output.x", "Audio/Sink",
+                            {"quantum": 0.0, "rate": 0, "ns": 166667}),
+                       node(98, "alsa_input.x", "Audio/Source",
+                            {"quantum": 0.0, "rate": 77, "ns": 0})])
+    ran = []
+
+    def run(cmd, env):
+        ran.append(cmd)
+        return dump if cmd[0] == "pw-dump" else ""
+    s = pw.PipeWireState(run=run, locate=lambda card: ({}, ""))
+    assert s.sync_latency(3, 77, 48) == [(97, 48)]
+    assert ran[1] == ["pw-cli", "set-param", "97", "ProcessLatency",
+                      "{ rate: 48, ns: 0, quantum: 0.0 }"]
+    s = pw.PipeWireState(run=run, locate=lambda card: (None, ""))
+    assert s.sync_latency(3, 77, 48) == []
+

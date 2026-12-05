@@ -28,9 +28,11 @@ import shutil
 import subprocess
 
 PREFIX = "/openapollo/pipewire"
-# The shortest period the driver runs (ua_pcm_hw periods_max): a forced
-# quantum below it makes PipeWire re-open the Apollo on every graph change
-APOLLO_MIN_QUANTUM = 64
+# The driver's module parameters
+DRIVER_PARAMS = "/sys/module/ua_apollo/parameters"
+# The shortest period the driver offers (ua_pcm_hw periods_max 256 with the
+# 8192-frame ring); what it runs at a rate is apollo_min_quantum()
+APOLLO_MIN_QUANTUM = 32
 WRITABLE = ("ForceQuantum", "ForceRate")
 _DEFAULTS = {
     "Available": ("bool", False), "Rate": ("int", 0), "Quantum": ("int", 0),
@@ -57,6 +59,80 @@ def run_tool(cmd, env):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 else None
+
+
+def driver_param(name, root=None):
+    """A ua_apollo module parameter as sysfs prints it, or None."""
+    try:
+        with open(os.path.join(root or DRIVER_PARAMS, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def apollo_min_quantum(rate, read=driver_param) -> int:
+    """The shortest power-of-two quantum the driver runs at `rate`: its
+    ua_pcm_period_rule() floor, the period interrupt's period_irq_floor_us
+    (250-1000 us) with period_irq=1, else the 1 ms hrtimer.  A forced
+    quantum below it makes PipeWire re-open the Apollo on every graph
+    change.  64 at 48 kHz by default, 32 with period_irq_floor_us=500."""
+    floor = read("period_irq_floor_us")
+    us = 1000
+    if read("period_irq") in ("Y", "1") and floor and floor.isdigit():
+        us = min(max(int(floor), 250), 1000)
+    try:
+        rate = int(rate) or 48000
+    except (TypeError, ValueError):
+        rate = 48000
+    frames = -(-rate * us // 1000000)
+    q = APOLLO_MIN_QUANTUM
+    while q < frames:
+        q *= 2
+    return q
+
+
+def driver_delay_comp(read=driver_param) -> int | None:
+    """The input strips' record delay (input_delay_comp) when this driver
+    builds the strips (input_strips=1), else None: then another OS's
+    Console left them, with its own Input Delay Compensation."""
+    v = read("input_delay_comp")
+    if read("input_strips") not in ("Y", "1") or not v or not v.isdigit():
+        return None
+    return int(v)
+
+
+def set_driver_delay_comp(samples: int, root=None) -> bool:
+    """Write input_delay_comp (the driver rebuilds the live strips).  False
+    when not permitted: the audio group gets write access from
+    configs/udev/70-ua-apollo-access.rules."""
+    try:
+        with open(os.path.join(root or DRIVER_PARAMS, "input_delay_comp"),
+                  "w") as f:
+            f.write(f"{int(samples)}\n")
+        return True
+    except OSError:
+        return False
+
+
+def latency_updates(objs, capture: int, playback: int):
+    """[(node id, frames)]: the Apollo ALSA nodes whose ProcessLatency is
+    not `capture` (sources) / `playback` (sinks) frames.  PipeWire adds the
+    quantum and hands the sum to its clients as port latency (JACK's
+    latency range, which a DAW uses for its recording offset)."""
+    out = []
+    for o in objs or []:
+        info = o.get("info") or {}
+        p = info.get("props") or {}
+        if o.get("type") != _NODE or p.get("alsa.driver_name") != "ua_apollo":
+            continue
+        cls = p.get("media.class", "")
+        want = capture if "Source" in cls else playback if "Sink" in cls else None
+        if want is None:
+            continue
+        cur = ((info.get("params") or {}).get("ProcessLatency") or [{}])[0]
+        if cur.get("rate") != want or cur.get("ns") or cur.get("quantum"):
+            out.append((o["id"], want))
+    return out
 
 
 def get_setting(key, env, run=run_tool):
@@ -250,13 +326,14 @@ class PipeWireState:
         """Write ForceQuantum / ForceRate: the values to publish, or None
         when refused (no PipeWire, an invalid value, pw-metadata failed).
         A quantum is 0 or a power of two within MinQuantum…MaxQuantum and
-        at least APOLLO_MIN_QUANTUM, a rate 0 or one the Apollo clocks at."""
+        at least apollo_min_quantum(), a rate 0 or one the Apollo clocks at."""
         from hardware import VALID_SAMPLE_RATES
         n = _whole(value)
         if n is None:
             return None
         if name == "ForceQuantum":
-            lo = max(self.values.get("MinQuantum") or 32, APOLLO_MIN_QUANTUM)
+            lo = max(self.values.get("MinQuantum") or 32,
+                     apollo_min_quantum(self.values.get("Rate")))
             hi = self.values.get("MaxQuantum") or 8192
             ok = n == 0 or (n > 0 and n & (n - 1) == 0 and lo <= n <= hi)
             key, effective = "clock.force-quantum", "Quantum"
@@ -271,3 +348,23 @@ class PipeWireState:
         out = {name: n, **({effective: n} if n else {})}
         self.values.update(out)
         return out
+
+    def sync_latency(self, card, capture: int, playback: int):
+        """Blocking: set the Apollo nodes' ProcessLatency to the device's
+        own latency in frames (`pw-cli set-param`), where it differs.  A
+        PipeWire restart puts WirePlumber's figures back
+        (configs/wireplumber/51-ua-apollo.conf); the next call corrects
+        them.  Returns the [(node id, frames)] it set."""
+        env, _ = self.locate(card)
+        dump = self.run(["pw-dump"], env) if env is not None else None
+        try:
+            objs = json.loads(dump) if dump else None
+        except ValueError:
+            objs = None
+        done = []
+        for node, frames in latency_updates(objs, capture, playback):
+            if self.run(["pw-cli", "set-param", str(node), "ProcessLatency",
+                         f"{{ rate: {int(frames)}, ns: 0, quantum: 0.0 }}"],
+                        env) is not None:
+                done.append((node, frames))
+        return done
