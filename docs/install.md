@@ -312,6 +312,9 @@ account, plug-in names or files. Leave it out with the wizard's second box or
 
 ## Troubleshooting
 
+A worked example of most of what follows, from a failed build to 4 ms round trips on a Clang-built
+kernel with hybrid graphics: [Apollo Twin X Gen 1 on CachyOS](twin-x-gen1-cachyos.md).
+
 | Symptom | What to do |
 |---|---|
 | Something failed and you want help | Attach the run's log from `~/.local/state/open-apollo/` (the wizard shows its name) to a [bug report](../SUPPORT.md#opening-an-issue). |
