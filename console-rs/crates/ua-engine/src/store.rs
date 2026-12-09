@@ -98,10 +98,14 @@ const LOG_CAP: usize = 16_384;
 const REFRESH_DELAY: Duration = Duration::from_millis(100);
 /// `/UndoRedo`: an int whose `values` are `[{type:"undo"…},{type:"current"…},{type:"redo"…}]`.
 pub const UNDO_REDO: &str = "/UndoRedo";
-/// The daemon pulses these (true) when a device's clock-source / sample-rate lists change; the
-/// lists are then re-read.
-const LIST_CHANGED: [(&str, &str); 2] =
-    [("/ClockSourceListChanged", "/ClockSource"), ("/SampleRateListChanged", "/SampleRate")];
+/// The daemon pulses these (true) when a device's clock-source / sample-rate / buffer-size lists
+/// change; the lists are then re-read.  The buffer sizes follow the driver's shortest period at
+/// the current rate (open-apollo's daemon offers 32 only where the driver runs it).
+const LIST_CHANGED: [(&str, &str); 3] = [
+    ("/ClockSourceListChanged", "/ClockSource"),
+    ("/SampleRateListChanged", "/SampleRate"),
+    ("/BufferSizeListChanged", "/BufferSize"),
+];
 const MIDI_INPUT_DEVICE: &str = "/MidiInputDevice";
 const MIDI_POLL: Duration = Duration::from_secs(1);
 /// How long after a gesture the undo list is re-read (Console: 30–90 ms).

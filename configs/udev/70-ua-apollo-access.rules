@@ -6,6 +6,12 @@
 # Deploy to: /etc/udev/rules.d/70-ua-apollo-access.rules
 KERNEL=="ua_apollo[0-9]*", MODE="0660", GROUP="audio", TAG+="uaccess"
 
+# Input Delay Compensation (the Console's Settings menu) is the driver's
+# input_delay_comp parameter: the audio group may write it, so the mixer
+# daemon can apply the Console's choice (the driver rebuilds the input
+# strips with it).  The module's add event comes after its parameters exist.
+ACTION=="add", SUBSYSTEM=="module", KERNEL=="ua_apollo", RUN+="/bin/sh -c 'p=/sys/module/ua_apollo/parameters/input_delay_comp; [ -e $$p ] && chgrp audio $$p && chmod 0664 $$p'"
+
 # Start the mixer daemon for the logged-in user when the node appears
 # (also covers a replug or module reload; the daemon reopens a lost device
 # by itself, this just makes sure it is running).  TAG+="systemd" makes the
