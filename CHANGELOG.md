@@ -58,6 +58,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/status/PLUGINS.md` and the plug-in UI README.
 
 ### Fixed
+- Apollo Solo USB: clicks in every recording. Playback ran on the host clock, because
+  `install-usb.sh` skipped implicit feedback for the unit: capture drifted against playback by
+  about one frame every 5.7 s, and each time the capture stream slipped by one channel for a
+  few samples. The patched `snd-usb-audio` now keeps implicit feedback on for the Solo USB and
+  pins the sync format to the 10-channel capture altset 1, the only one the unit streams (the
+  kernel's channel-count match took the 6-channel altset 3, which is why feedback failed
+  before). Re-run `install-usb.sh` to rebuild the module. The Twin USB models are not tested
+  and keep the skip.
 - Plug-in mapper: a plug-in that `vstmain_profiles.KNOWN` describes is mapped by that generator
   when it has no known-good entry; its JUCE structure sent it to the `dspaudioprocessor` one,
   so `--all` could not map Ocean Way Studios.
