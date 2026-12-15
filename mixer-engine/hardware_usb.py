@@ -112,6 +112,11 @@ def descriptor_for_device_type(device_type) -> tuple:
     return slug, name
 
 
+def _quiet_probe() -> bool:
+    """UA_USB_QUIET_PROBE=1: no periodic control reads to the device."""
+    return os.environ.get("UA_USB_QUIET_PROBE") == "1"
+
+
 def find_usb_apollos(sysfs: str = "/sys/bus/usb/devices") -> list:
     """[(pid, busnum, devnum, sysfs path)] of live USB Apollos (no pyusb)."""
     found = []
@@ -270,6 +275,7 @@ class HardwareUSB:
         self._opener = opener or PyUsbOpener()
         self._handle = None
         self._regs = None
+        self._quiet_rate = None         # (handle, rate) with UA_USB_QUIET_PROBE
         self._mailbox = umix.SettingsMailbox()
         self._lock = threading.RLock()
         self._auto_flush = auto_flush
@@ -367,6 +373,17 @@ class HardwareUSB:
         with self._lock:
             if not self.connected or self._regs is None:
                 return False
+            # UA_USB_QUIET_PROBE=1: look for the device in sysfs and send it
+            # nothing. On the Solo USB every control read on interface 0 makes
+            # the capture stream slip by one channel for a few samples, which
+            # is a click in the recording; this watchdog read alone was four
+            # of them a second.
+            if _quiet_probe():
+                bus = getattr(self._handle, "bus", None)
+                addr = getattr(self._handle, "address", None)
+                return any(pid == self.pid
+                           and (bus is None or (b, d) == (bus, addr))
+                           for pid, b, d, _ in find_usb_apollos())
             try:
                 self._regs.protocol_word()
                 return True
@@ -466,12 +483,24 @@ class HardwareUSB:
         if not self.connected:
             return None
         if param_id == 0:               # sample rate, request 0x06
+            # UA_USB_QUIET_PROBE=1: read the rate once per connection. The
+            # daemon asks once a second, and each status read costs the
+            # capture stream a slip like the probe does (see probe()). None
+            # is remembered too: a Solo USB that reports no rate would
+            # otherwise be asked again every second.
+            quiet = _quiet_probe()
+            cached = self._quiet_rate
+            if quiet and cached is not None and cached[0] is self._handle:
+                return cached[1]
             with self._lock:
                 try:
                     st = self._regs.status_block()
                 except Exception:  # noqa: BLE001
                     return None
-            return st["rate"] if st and st["rate"] else None
+            rate = st["rate"] if st and st["rate"] else None
+            if quiet:
+                self._quiet_rate = (self._handle, rate)
+            return rate
         return None
 
     def set_driver_param(self, param_id: int, value: int) -> bool:

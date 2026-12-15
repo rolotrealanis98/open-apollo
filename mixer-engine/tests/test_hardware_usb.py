@@ -322,6 +322,50 @@ def test_bus_params_and_dsp_input_params_as_dsp_commands():
     assert [b[2] for b in dev.bulk_out] == [0, 1, 2]
 
 
+def test_quiet_probe_sends_nothing_and_still_sees_an_unplug(monkeypatch):
+    be, dev = make_backend()
+    monkeypatch.setenv("UA_USB_QUIET_PROBE", "1")
+    present = [(dev.pid, dev.bus, dev.address, "/sys/x")]
+    monkeypatch.setattr(hu, "find_usb_apollos", lambda: present)
+    dev.ctrl_log.clear()
+    assert be.probe() and be.probe()
+    assert dev.ctrl_log == []
+    # the same model on another address is another device (a re-plug)
+    monkeypatch.setattr(hu, "find_usb_apollos",
+                        lambda: [(dev.pid, dev.bus, dev.address + 1, "/sys/x")])
+    assert not be.probe()
+    monkeypatch.setattr(hu, "find_usb_apollos", lambda: [])
+    assert not be.probe()
+    assert dev.ctrl_log == []
+
+
+def test_quiet_probe_reads_the_rate_once_per_connection(monkeypatch):
+    be, dev = make_backend()
+    monkeypatch.setenv("UA_USB_QUIET_PROBE", "1")
+    dev.ctrl_log.clear()
+    assert be.get_driver_param(0) == 48000
+    reads = len(dev.ctrl_log)
+    assert reads >= 1
+    assert be.get_driver_param(0) == 48000 and be.get_driver_param(0) == 48000
+    assert len(dev.ctrl_log) == reads
+    # a new connection asks again
+    be.mark_lost("unplugged")
+    fresh = FakeApollo()
+    be._opener = lambda pids: fresh
+    assert be.reopen()
+    fresh.ctrl_log.clear()
+    assert be.get_driver_param(0) == 48000
+    assert len(fresh.ctrl_log) == reads
+
+
+def test_without_quiet_probe_each_call_reads_the_device():
+    be, dev = make_backend()
+    dev.ctrl_log.clear()
+    assert be.probe()
+    assert be.get_driver_param(0) == 48000 and be.get_driver_param(0) == 48000
+    assert len(dev.ctrl_log) == 3
+
+
 # ── driver params, selection ─────────────────────────────────────────────
 
 def test_driver_params():
