@@ -631,6 +631,66 @@ pub struct Headless {
 #[cfg(test)]
 mod correction_gpu_tests {
     use super::*;
+
+    #[test]
+    fn mixed_batch_keeps_fill_image_and_glyph_samples_separate() {
+        let Some(gpu) = Headless::new() else {
+            eprintln!("skipped: no GPU adapter");
+            return;
+        };
+        let images =
+            Arc::new(ImageCache::new(houston::Resources { root: "/nonexistent".into(), console_version: None }));
+        let key = images
+            .put_raster("green-blue", 1, || {
+                Some(houston::ImageData { width: 2, height: 1, rgba: vec![0, 255, 0, 128, 0, 0, 255, 128] })
+            })
+            .unwrap();
+        let mut renderer = Renderer::new(&gpu.device, &gpu.queue, TextureFormat::Rgba8Unorm, images);
+        let dir = std::env::temp_dir().join(format!("apollo-mixed-batch-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("frame.png");
+        let render = |renderer: &mut Renderer, list: &DrawList| {
+            gpu.render_png(renderer, list, (32.0, 40.0), 1.0, &path).unwrap();
+            houston::ImageData::decode_png(&path).unwrap().rgba
+        };
+
+        // The text should look identical whether binding 0 is white or has no red channel.
+        let mut list = DrawList::default();
+        let red = Rgba::rgb8(255, 0, 0);
+        list.push(Draw::Text {
+            text: "O".into(),
+            style: rack::TextStyle { family: "Arial".into(), size: 20.0, bold: false, italic: false, color: red },
+            rect: Rect::new(0.0, 8.0, 32.0, 32.0),
+            align: rack::Align::Center,
+        });
+        let text = render(&mut renderer, &list);
+        list.push(Draw::Fill { rect: Rect::new(0.0, 0.0, 32.0, 8.0), color: red.with_alpha(0.5) });
+        list.push(Draw::Image {
+            key: key.into(),
+            frame: None,
+            dst: Rect::new(8.0, 0.0, 9.0, 8.0),
+            slice: None,
+            tint: Rgba::rgb8(255, 128, 255).with_alpha(0.5),
+        });
+        let mixed = render(&mut renderer, &list);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(renderer.stats.batches, 1);
+        let check_pixel = |x: usize, expected: [u8; 4]| {
+            let actual = &mixed[(4 * 32 + x) * 4..][..4];
+            assert!(actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "x={x}: {actual:?}");
+        };
+        check_pixel(4, [128, 0, 0, 255]);
+        // The centre blends both texels equally, then composites at quarter opacity over red.
+        check_pixel(12, [96, 16, 32, 255]);
+        if renderer.stats.glyphs == 0 {
+            eprintln!("skipped glyph comparison: no usable system font");
+            return;
+        }
+        let start = 8 * 32 * 4;
+        assert!(mixed[start..].chunks_exact(4).any(|p| p[0] > 0 && p[0] < 255));
+        assert!(mixed[start..] == text[start..], "bound image changed glyph coverage");
+    }
+
     #[test]
     #[ignore = "requires a headless GPU; run explicitly when changing runtime image handling"]
     fn correction_refresh_reuses_gpu_slot_and_invalidates_resampling() {
