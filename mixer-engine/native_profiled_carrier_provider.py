@@ -3,7 +3,9 @@ hosted on one input or input pair. The native backend owns device I/O.
 
 Control changes are planned by running the plug-in's own setter in the offline emulator
 (tools/plugin-mapper's executor, on the user's own DLL), so hosting needs numpy, unicorn,
-capstone and pefile, and the DLL where the bundle was built from.
+capstone and pefile, and the DLL where the bundle was built from. A bundle with passing tables
+(`<bundle>.tables`, `python3 -m plugin_mapper tables`) is controlled from them instead: no venv,
+DLL or emulator worker for that plug-in.
 """
 from copy import deepcopy
 from dataclasses import dataclass
@@ -13,16 +15,48 @@ import hashlib, json, math, os, re, sys, threading, time
 EXECUTOR = Path(__file__).resolve().parents[1] / 'tools/plugin-mapper/plugin_mapper/executor'
 if str(EXECUTOR) not in sys.path:
     sys.path.append(str(EXECUTOR))
-from native_carrier import GeneratedOrdinaryCarrier, MODULES, check, write as _write
+from native_carrier import (DSP_INPUTS, STEREO_FIRST, GeneratedOrdinaryCarrier, MODULES, check, input_pair,
+                            write as _write)
 from plugin_native import ControlPlan
 from plugin_publication import LoadedPlugin
+from probe_transactions import Replay
+import table_capture
+
+
+# An emulator_worker.EmulatorPool: emulators run in worker processes (the daemon sets it, see
+# use_emulator_workers); None runs them in this process (tests, the `learn` command).
+_WORKERS = None
+
+
+def use_emulator_workers(pool):
+    """Build every later emulator in `pool` (None: in this process again)."""
+    global _WORKERS
+    _WORKERS = pool
 
 
 def _emulator():
     """Imported on first use: a daemon without native bundles never needs unicorn."""
     from generic_capture import GenericCapture
-    from probe_transactions import Replay
-    return GenericCapture, Replay
+    return GenericCapture
+
+
+# A bundle's emulator-free tables (or None), per bundle and tables file on disk: a provider copy
+# (chain planning makes many) reuses them instead of reading the file again.
+_TABLES: dict = {}
+_TABLES_LOCK = threading.Lock()
+
+
+def load_tables(bundle_path):
+    """The bundle's passing tables (table_capture.load), or None: then the emulator plans."""
+    try:
+        sidecar = os.stat(table_capture.sidecar_path(bundle_path))
+        key = (_bundle_key(bundle_path), sidecar.st_mtime_ns, sidecar.st_size)
+    except OSError:
+        return None
+    with _TABLES_LOCK:
+        if key not in _TABLES:
+            _TABLES[key] = table_capture.load(bundle_path, _bundle_sha256(bundle_path))
+        return _TABLES[key]
 
 _FIELD = re.compile(r'parameters/(\d+)/(NormalizedValue|StepValue)$')
 
@@ -111,8 +145,8 @@ class ProfiledCarrierProvider:
 
     def __init__(self, bundle_path, input_index=0, *, data=None, module_store=MODULES):
         """data: the already parsed bundle (the registry shares one parse across inputs)."""
-        if type(input_index) is not int or not 0 <= input_index < 4:
-            raise ValueError('mono input 0..3 required')
+        if type(input_index) is not int or input_index not in DSP_INPUTS:
+            raise ValueError('a native chain input (analog 1-4, Virtual 1-4) required')
         if data is None:
             raw = Path(bundle_path).read_bytes()
             data = json.loads(raw)
@@ -166,10 +200,10 @@ class ProfiledCarrierProvider:
         # only bounds the standalone recipe. Unchanged (200) unless the latency needs Long.
         latency = self.data['descriptor'].get('latency_samples', 0)
         budget = 200 if latency <= 200 else 1000  # MAX_DELAY_COMP_SAMPLES Medium / Long
-        self.capture_type, replay = _emulator()
         self.recipe = GeneratedOrdinaryCarrier(self.data['descriptor'], self.data['startup'], input_index=input_index,
                                                record_budget=budget, overload_ok=latency > 1000, shared_cells_ok=True,
-                                               module_store=module_store, replay=replay)
+                                               module_store=module_store, replay=Replay)
+        self.remote_reads = self.recipe.remote_reads
         # A row reference is an 8-bit field; it must also name a private row this carrier really has.
         private_rows = len(self.recipe.composition_arguments()["private_rows"])
         for row, _ in (*self.hardware_dynamic_observation_evidence, *self.hardware_observation_overrides):
@@ -234,8 +268,14 @@ class ProfiledCarrierProvider:
             building.set()
 
     def _capture(self, values=None):
-        cap = self.capture_type(self.profile, auto_start=False)
-        cap.start()
+        tables = load_tables(self.bundle_path) if self.bundle_path is not None else None
+        if tables is not None:
+            cap = table_capture.TableCapture(tables, self.profile)
+        elif _WORKERS is not None:
+            return _WORKERS.capture(self.profile, values)
+        else:
+            cap = _emulator()(self.profile, auto_start=False)
+            cap.start()
         if values is not None:
             if len(values) != len(cap.defaults_values):
                 raise ValueError('complete original parameter vector required')
@@ -560,21 +600,21 @@ class ProfiledCarrierProvider:
 class StereoProfiledCarrierProvider(ProfiledCarrierProvider):
     """Paired-input wrapper for bundles proven with an original 2/2 descriptor."""
     def __init__(self, bundle_path, input_index=0, **kwargs):
-        if input_index not in (0,2):
-            raise ValueError('stereo provider requires input pair 1/2 or 3/4')
+        if input_index not in STEREO_FIRST:
+            raise ValueError('stereo provider requires input pair 1/2, 3/4, Virtual 1/2 or Virtual 3/4')
         super().__init__(bundle_path,input_index,**kwargs)
         if tuple(self.data['descriptor'].get('io',())) != (2,2):
             raise ValueError('original 2/2 descriptor required for stereo wrapper')
         self.channels=(input_index,input_index+1)
 
     def _stereo_arguments(self, result):
-        if result['input_pair'] != (self.input_index,32):
+        if result['input_pair'] != input_pair((self.input_index,)):
             raise ValueError('mono carrier layout changed')
         commands=list(result['commands'])
         for row in (0,1,10):
             commands.extend(_write(row,{1:2,2:2}))
         check(result['private_rows'],commands)
-        result.update(input_pair=self.channels,commands=tuple(commands))
+        result.update(input_pair=input_pair(self.channels),commands=tuple(commands))
         return result
 
     def composition_arguments(self):

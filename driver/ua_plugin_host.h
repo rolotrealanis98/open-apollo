@@ -132,6 +132,7 @@ int ua_dsp_ring_resync_now(struct ua_device *ua, struct ua_dsp_ring *ring);
 #define UA_XACT_RETAIN_BYTES	(8u << 20)
 #define UA_XACT_WAIT_MS		1000	/* the plan's 1 s bound */
 #define UA_XACT_PUBLISH_MS	50	/* room / an idle command ring, off-lock */
+#define UA_XACT_RESYNC_RX	4	/* a resync probe's reply descriptors */
 
 enum ua_xact_state {
 	UA_XACT_BUILDING,	/* entries and payload being laid out */
@@ -189,6 +190,10 @@ int ua_xact_wait(struct ua_device *ua, struct ua_xact *x,
 int ua_xact_run(struct ua_device *ua, struct ua_xact *x,
 		unsigned int timeout_ms);	/* host->mutex, no ua->lock */
 const __le32 *ua_xact_reply(const struct ua_xact *x, unsigned int i);
+void ua_xact_report_reply(struct ua_device *ua, const struct ua_xact *x,
+			  unsigned int i, const char *what);	/* ua->lock */
+int ua_xact_resync_replies(struct ua_device *ua, unsigned int dsp, u64 epoch,
+			   const u32 cmd[4], u32 hdr);	/* host->mutex, no ua->lock */
 void ua_xact_done(struct ua_device *ua, struct ua_xact *x);	/* ua->lock */
 void ua_xact_discard(struct ua_device *ua, struct ua_xact *x);	/* unpublished */
 void ua_xact_reclaim(struct ua_device *ua);			/* ua->lock */
@@ -268,6 +273,12 @@ void ua_catalog_free_all(struct ua_device *ua);			/* exclusive */
  */
 #define UA_DSP_WIN_BOOT		0x1a4	/* boot/ready word */
 #define UA_DSP_BOOT_POWERUP	0x00000003
+/*
+ * Bits 15:8 are the model's, not the state's: a Twin X Gen 2 (Duo) reads
+ * 0x00002703 after power-up and 0x0008270b after a Linux connect, the
+ * x4's 0x3 and 0x0b + connect count with 0x27 in between
+ */
+#define UA_DSP_BOOT_MODEL_MASK	0x0000ff00
 #define UA_DSP_WIN_SIZE		0x010	/* pool n capacity: +0x10 + 4n */
 #define UA_DSP_WIN_BASE		0x184	/* pool n base: +0x184 + 4n */
 #define UA_DSP_WIN_SCRATCH	0x190	/* pool n scratch: +0x190 + 4n, n >= 1 */
@@ -400,7 +411,8 @@ void ua_strips_teardown(struct ua_device *ua, const char *why); /* ua->lock */
 void ua_strips_lost(struct ua_device *ua);		/* ua->lock */
 void ua_strips_service(struct ua_device *ua);		/* ua->lock */
 int ua_strips_override_target(struct ua_device *ua, unsigned int dsp,
-			     u32 synch, u64 epoch, u32 *generation); /* ua->lock */
+			     u32 synch, u64 epoch, u32 *generation,
+			     u32 carrier); /* ua->lock */
 int ua_strips_restore(struct ua_device *ua, struct ua_xact *x,
 		      u32 synch, u32 generation); /* ua->lock */
 bool ua_strips_live(struct ua_device *ua);		/* ua->lock */

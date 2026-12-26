@@ -33,7 +33,20 @@ a plug-in only when both are non-empty. `native_carrier.py` builds the CREATE re
 Mic Input Strip (the words `driver/ua_strips.c` writes for a plain strip), then the plug-in's
 rows and startup words. Control changes are planned by running the plug-in's own setter in the
 emulator, so the daemon needs the mapper's Python packages and the DLL it was mapped from
-(setup copies the DLLs next to the maps, `source/`).
+(setup copies the DLLs next to the maps, `source/`). A bundle with emulator-free tables
+(`<bundle>.tables`, `python3 -m plugin_mapper tables`, docs/plugin-mapping.md) is planned from
+them instead: `_capture` returns a `TableCapture` (`executor/table_capture.py`, standard library
+only) with the same calls, so that plug-in needs no venv, DLL or emulator worker. The daemon uses a
+tables file only when its gate record passed and it names the bundle's SHA-256; otherwise the
+emulator plans as before.
+
+The emulators run in worker processes (`emulator_worker.py`; `--emulator-workers N`, default 2,
+0 runs them in the daemon; plug-ins with tables use none). Building one parses the plug-in's DLL and runs its constructor,
+seconds of pure Python: in the daemon's process that held the GIL and stalled the event loop for
+every client (14.7 s after a load). The daemon keeps a `RemoteCapture` with the calls the
+provider makes; a plug-in's emulators always use the same worker, a worker that exits is
+restarted and its emulators rebuilt at their last values. Event-loop stalls over 1 s are logged
+with every thread's stack.
 
 The daemon may start before any map exists: `BundleWatcher` rereads `index.json` (the mapper
 rewrites it after each plug-in) every few seconds between transactions, hands the backend the
@@ -77,6 +90,11 @@ stereo, replacement, multiple chains or compensation support.
   and proposed provider state. State is accepted only after hardware readback.
 - Meter requests are explicit allowlists: scalar IDs or exact read-only opcode
   519 tuples. Arbitrary DSP locations and vendor writes are not exposed.
+  User-built bundles answer them with `MeterReads`: a meter ID is the original's
+  packed reference (row << 24 | word, row 0 untagged) inside the effect's own
+  rows, so only IDs the descriptor's rows hold are read. Every metered panel
+  spec's IDs fit its bundle's rows this way; Neve 33609's IDs land on the words
+  the load gate saw the DSP change.
 - Unload and owning-fd close restore retained plain input strips. Allocation
   ownership and scratch requirements include surviving and staged instances.
 - Device/rate changes require a new native session. Saved slot properties never
@@ -84,6 +102,24 @@ stereo, replacement, multiple chains or compensation support.
 - Bulk scenes, presets, undo, clock changes and link changes remain guarded.
   Slot Power needs its own provider contract; an effect's Power parameter does
   not implicitly implement slot Power.
+
+## Virtual inputs
+
+Native chains also go on Virtual 1-4 (tree inputs 14-17, DSP inputs 0x18-0x1b), where the
+driver runs the plain Input Strip (pluginId 0x83E) instead of the Mic Input Strip. The chain
+head then names 0x83E as its first member and carries that strip's m0 and four delay commons
+(rows 1-5), so every effect sits four rows lower than on an analog input
+(`native_chain_composer.compose`, `native_carrier.input_strip_rows`). The driver accepts it
+only with `UA_FEAT2_PLUGIN_VIRTUAL_INPUTS` and only on an input whose strip is that kind;
+the daemon offers the Virtual slots only then. A Virtual chain carries its own record and
+monitor delays from the same compensation plan; only analog 1-4 have retained strip delay
+lines. Unison stays analog. Virtual 1/2 and 3/4 link as stereo pairs; their link is refused
+only while a plug-in sits on that pair.
+
+Why: a Virtual input is a digital loopback (playback VIRTUAL n in, record VIRTUAL n out),
+so a plug-in's sound, bypass and latency can be measured with no cable
+(`tools/virtual-loopback.py`). The 0x83E head is inferred from the plain strip and the Mic
+chain, not captured from UA; HARDWARE-SESSIONS.md session 6 is its first hardware run.
 
 ## Input delay compensation
 

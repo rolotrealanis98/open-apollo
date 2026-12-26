@@ -81,6 +81,9 @@ KNOWN = {
                                   latency=50, latency_check=True),
     'UAD Oxford SuprEsser DS': dict(sha256='a639d0dce2f251147d46d83e9b2dccc16d90d5fd0a6b95681e0292a9053dfcb5', render_id=2267, handler=dict(kind='class', cls='JuceVSTWrapper', offset=0x128),
                                     latency=178, latency_check=True),
+    # The Soup processors' sibling (JUCE 7 JuceVSTWrapper, same handler): its processor's latencySamples is 22.
+    'UAD Oxford Envolution': dict(sha256='8c3373eec3704c56cd05a141b9d7f73e41af3f0929d4f303893cf380e8510095', render_id=0x89c,
+                                  handler=dict(kind='class', cls='JuceVSTWrapper', offset=0x128), latency=22, latency_check=True),
     'UAD Sphere Mic Collection': dict(sha256='bf25d61785fe0d985564468408521eef55d9fe5c6f93ca190c3227b79510443b', render_id=0x87a,
                                       handler=dict(kind='sphere', offset=0x1da8), latency=24),
     'UAD Sphere Mic Collection 180': dict(sha256='c7f451272a46fdc582af689efecb628b9089e65eaf0a764fa61f5f8ef35656d0', render_id=0x87b,
@@ -95,6 +98,14 @@ KNOWN = {
                                   native_routines=NATIVE_OCEAN,
                                   data_files=[dict(guest='C:\\Program Files (x86)\\Universal Audio\\Powered Plugins\\Data\\Ocean Way Studios\\OceanWayStudios.irz',
                                                    host=str(Path(os.environ.get('OA_UAD_ROOT', '/')) / 'Program Files (x86)/Universal Audio/Powered Plugins/Data/Ocean Way Studios/OceanWayStudios.irz'))]),
+    # Eventide's tide::ExtendedAudioProcessor on JUCE, built against the Visual C++ 2008 dynamic runtime (MSVCR90 / MSVCP90): the
+    # handler is the H910AudioProcessor sub-object at +0x130 the wrapper casts to; executor/msvc90_capture.py hosts the runtime. The
+    # original setters ignore a pitch-control mode's controls unless Pitch Control Select (7: MAN, A-F, KYBD, ENV) is that mode.
+    'UAD Eventide H910 Harmonizer': dict(sha256='6715b1ba9dfd2f63344bacbf555cda3514f4abd72263e4488555db03e66a44a1', render_id=2195,
+                                         handler=dict(kind='class', cls='H910AudioProcessor', offset=0x130), latency=None,
+                                         runtime='msvc90',
+                                         control_requires={'3': [(7, 1)], '14': [(7, 2)], '15': [(7, 2)], '16': [(7, 2)],
+                                                           '11': [(7, 3)], '12': [(7, 3)], '13': [(7, 3)]}),
 }
 SLOTS = dict(descriptor=3, formatter=15, startup=17)      # CUADPlugCallbackHandler slot numbers (same ABI as the other families)
 HOST = dict(sample_rate=48000, block_size=32)
@@ -213,6 +224,7 @@ def build(name, inventory):
             vstmain=dict(interface_version=known.get('interface_version', 0x67), host=HOST, instruction_budget=BUDGET, latency_samples=latency[0] if latency else known['latency'],
                         **({'data_files': [dict(f, sha256=sha(f['host'])) for f in known['data_files']]} if known.get('data_files') else {}),
                         **({'control_requires': known['control_requires']} if known.get('control_requires') else {}),
+                        **({'runtime': known['runtime']} if known.get('runtime') else {}),
                         **({'native_routines': known['native_routines']} if known.get('native_routines') else {}),
                         **({'latency_check': dict(handler_field=hex(8), offset=hex(0x3c), expect=known['latency'])} if known.get('latency_check') else {}),
                         evidence='RTTI complete-object locators of the handler class; families-dspaudioprocessor.md section 6a'),

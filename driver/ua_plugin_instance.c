@@ -469,18 +469,22 @@ static int ua_inst_check_cmds(const struct ua_memspec_row *rows,
 /* Recover the original head directory from checked initialization WRITEs.
  * No caller-provided license list can omit a directory member. Head word 5
  * is the sub count; each pointer/ID pair begins at word 6. The first sub is
- * the built-in Mic strip, followed by at most four licensed effects, or
- * (UNISON) a licensed integrated header followed by zero to four effects.
+ * the built-in Mic strip (an analog input) or Input Strip (a Virtual input),
+ * followed by at most four licensed effects, or (UNISON) a licensed
+ * integrated header followed by zero to four effects.  @carrier: the strip
+ * the instance replaces must run (0x846 Mic, also for UNISON and a plain
+ * START; 0x83E Input), checked against the inputs at CREATE.
  */
 static int ua_inst_chain_ids(const struct ua_memspec_row *rows, unsigned int nr,
 			     const u32 *cmd, unsigned int nw, bool chain, bool unison,
-			     u32 primary, u32 ids[5], unsigned int *nids)
+			     u32 primary, u32 ids[5], unsigned int *nids, u32 *carrier)
 {
 	u32 head[16] = {0};
 	u8 seen[16] = {0};
 	unsigned int i, k, pos, len, n, j, links, first = unison ? 0 : 1;
 
 	*nids = 0;
+	*carrier = 0x846;
 	for (i = 0; i < nw; i += len) {
 		len = cmd[i] & 0xffff;
 		if (cmd[i + 1] >> 24)
@@ -506,8 +510,10 @@ static int ua_inst_chain_ids(const struct ua_memspec_row *rows, unsigned int nr,
 	if (!seen[0] || head[0] != 0x40000000 || !seen[5] ||
 	    n < (unison ? 1 : 2) || n > 5 ||
 	    rows[0].pool != 1 || rows[0].dwords != 6 + 2 * n ||
-	    !seen[7] || (!unison && head[7] != 0x846))
+	    !seen[7] || (!unison && head[7] != 0x846 && head[7] != 0x83e))
 		return -EINVAL;
+	if (!unison)
+		*carrier = head[7];
 	for (i = 0; i < n; i++) {
 		if (!seen[7 + 2 * i])
 			return -EINVAL;
@@ -756,7 +762,7 @@ static bool ua_inst_inputs_overlap(u32 a, u32 b)
 static int ua_plugin_create(struct ua_device *ua, struct ua_file *uf,
 			    struct ua_plugin_instance *req, const u8 (*sha)[32],
 			    const struct ua_memspec_row *rows, const u32 *cmd, const u32 *ids,
-			    unsigned int nids)
+			    unsigned int nids, u32 carrier)
 {
 	struct ua_plugin_host *h = ua->host;
 	struct ua_pool_request *rq = NULL;
@@ -837,7 +843,7 @@ static int ua_plugin_create(struct ua_device *ua, struct ua_file *uf,
 			struct ua_plugin_inst *other;
 
 			ret = ua_strips_override_target(ua, req->dsp, req->reserved[0], epoch,
-							&in->strip_generation);
+							&in->strip_generation, carrier);
 			/* Each input has exactly one routed owner, regardless of file. */
 			list_for_each_entry (other, &h->instances, node)
 				if ((req->flags & UA_PLUGIN_CREATE_F_START) &&
@@ -1015,7 +1021,10 @@ static int ua_plugin_instance_service(struct ua_device *ua, struct ua_file *uf,
 	__le32 *dest;
 	unsigned int nw = req->reserved[1], nr = req->reserved[4];
 	unsigned int row = req->reserved[0] >> 24, i, ncmd = 0;
-	u32 word = req->reserved[0] & 0xffffff;
+	u32 word = req->reserved[0] & 0xffffff, probe[4];
+	bool resync = false;
+	unsigned int dsp = 0;
+	u64 epoch = 0;
 	int ret;
 
 	if (mutex_lock_killable(&h->mutex))
@@ -1078,6 +1087,21 @@ static int ua_plugin_instance_service(struct ua_device *ua, struct ua_file *uf,
 		if (!reply || le32_to_cpu(reply[0]) != (0x80010000u | (nr + 2)) ||
 		    le32_to_cpu(reply[1]) != word) {
 			ret = -EPROTO;
+			dev_warn(&ua->pdev->dev,
+				 "plug-in host: DSP %u SERVICE read of %u words at row %u word %u (DSP address 0x%x) got a reply that is not its own\n",
+				 in->dsp, nr, row, word,
+				 in->lease[in->n_res + row].base + word);
+			ua_xact_report_reply(ua, x, 0, "SERVICE read");
+			/* A different length than the refused read's: its late
+			 * reply cannot pass for the probe's.
+			 */
+			probe[0] = 0x000c0004;
+			probe[1] = in->lease[in->n_res + row].base + word;
+			probe[2] = nr == 1 && in->rows[row].dwords - word >= 2 ? 2 : 1;
+			probe[3] = word;
+			dsp = in->dsp;
+			epoch = in->epoch;
+			resync = true;
 		} else {
 			for (i = 0; i < nr; i++)
 				values[i] = le32_to_cpu(reply[i + 2]);
@@ -1086,6 +1110,9 @@ static int ua_plugin_instance_service(struct ua_device *ua, struct ua_file *uf,
 	ua_xact_done(ua, x);
 unlock:
 	mutex_unlock(&ua->lock);
+	if (resync)
+		ua_xact_resync_replies(ua, dsp, epoch, probe,
+				       0x80010000u | (probe[2] + 2));
 	mutex_unlock(&h->mutex);
 	return ret;
 }
@@ -1166,7 +1193,7 @@ static int ua_plugin_swap(struct ua_device *ua, struct ua_file *uf,
 		ret = -EINVAL;
 		goto unlock;
 	}
-	ret = ua_strips_override_target(ua, from->dsp, from->synch, req->epoch, &generation);
+	ret = ua_strips_override_target(ua, from->dsp, from->synch, req->epoch, &generation, 0);
 	if (ret)
 		goto unlock;
 	if (generation != from->strip_generation || generation != to->strip_generation) {
@@ -1285,7 +1312,7 @@ static int ua_plugin_start_staged(struct ua_device *ua, struct ua_file *uf,
 			}
 	}
 	if (!ret)
-		ret = ua_strips_override_target(ua, in->dsp, in->synch, req->epoch, &generation);
+		ret = ua_strips_override_target(ua, in->dsp, in->synch, req->epoch, &generation, 0);
 	if (!ret && generation != in->strip_generation)
 		ret = -ESTALE;
 	if (ret)
@@ -1328,7 +1355,7 @@ static long ua_plugin_unison_lifecycle(struct ua_device *ua, struct ua_file *uf,
 		ret = -EPERM;
 	if (ret)
 		goto out;
-	ret = ua_strips_override_target(ua, in->dsp, in->synch, req->epoch, &generation);
+	ret = ua_strips_override_target(ua, in->dsp, in->synch, req->epoch, &generation, 0);
 	if (ret)
 		goto out;
 	if (generation != in->strip_generation) {
@@ -1502,7 +1529,7 @@ long ua_plugin_ioctl_instance(struct ua_device *ua, struct ua_file *uf,
 	u32 *cmd = NULL;
 	u8 (*sha)[32] = NULL;
 	unsigned int i, nw = 0, nids = 0;
-	u32 ids[5];
+	u32 ids[5], carrier = 0x846;	/* the strip a START/STAGE replaces */
 	long ret;
 
 	if (!ua_plugin_host_enabled())
@@ -1623,13 +1650,15 @@ long ua_plugin_ioctl_instance(struct ua_device *ua, struct ua_file *uf,
 		if (nw) {
 			ret = ua_inst_chain_ids(rows, req.n_private, cmd, nw,
 				!!(req.flags & UA_PLUGIN_CREATE_F_CHAIN),
-				!!(req.flags & UA_PLUGIN_CREATE_F_UNISON), req.render_id, ids, &nids);
+				!!(req.flags & UA_PLUGIN_CREATE_F_UNISON), req.render_id, ids, &nids,
+				&carrier);
 			if (ret)
 				goto out;
 		}
 	}
 
-	ret = ua_plugin_create(ua, uf, &req, (const u8 (*)[32])sha, rows, cmd, ids, nids);
+	ret = ua_plugin_create(ua, uf, &req, (const u8 (*)[32])sha, rows, cmd, ids, nids,
+			       carrier);
 	if ((!ret || ret == -EACCES) &&
 	    copy_to_user((void __user *)arg, &req, sizeof(req)))
 		ret = -EFAULT;

@@ -999,7 +999,8 @@ static long ua_ioctl_get_version(struct ua_device *ua, unsigned long arg)
 				 UA_FEAT2_PLUGIN_STEREO | UA_FEAT2_PLUGIN_SWAP |
 				 UA_FEAT2_PLUGIN_CHAIN | UA_FEAT2_PLUGIN_DELAY |
 				 UA_FEAT2_PLUGIN_UNISON | UA_FEAT2_PLUGIN_ANALOG_LEASE |
-				 UA_FEAT2_PLUGIN_START_STAGED;
+				 UA_FEAT2_PLUGIN_START_STAGED |
+				 UA_FEAT2_PLUGIN_VIRTUAL_INPUTS;
 	if (v.reserved[0])
 		v.features |= UA_FEAT_FEATURES2;
 
@@ -4245,10 +4246,13 @@ static int ua_dsp_init_and_load(struct ua_device *ua, bool resume,
 			 "mixer DSP alive! Skipping DMA reset to preserve state\n");
 		/* Only worth keeping when this driver knows the model's
 		 * strips; otherwise skipping the ring connect just leaves
-		 * the DSPs unconnected and playback silent (Twin X). */
+		 * the DSPs unconnected and playback silent.  A Twin X kept
+		 * no strips from Windows either (#91): the driver builds
+		 * them after a cold start, and a warm move connects. */
 		if (!resume)
 			ua->dsp_inherited =
-				ua_strips_model_known(ua->device_type);
+				ua_strips_model_known(ua->device_type) &&
+				ua->device_type == UA_DEV_APOLLO_X4;
 		/* plug-in host: a running DSP may hold another host's resources */
 		ua_plugin_dsp_start(ua, false);
 		if (ua_read(ua, UA_REG_FPGA_REV) != ua->fpga_rev) {

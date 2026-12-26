@@ -3,7 +3,10 @@ import importlib.util
 import io
 import json
 import sys
+import types
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PKG = ROOT / 'tools/plugin-mapper/plugin_mapper'
@@ -15,6 +18,89 @@ spec.loader.exec_module(mapper)
 
 def key(dll='a' * 64, sdk='s' * 64, entry=None):
     return mapper.cache_key(dll, sdk, entry or {'family': 'generic', 'latency_samples': 12})
+
+
+def test_the_plugin_s_own_latency_comes_before_the_listed_one():
+    assert mapper.choose_latency(55, 0) == (55, 'plugin')
+    assert mapper.choose_latency(0, 55) == (0, 'plugin')
+    assert mapper.choose_latency(None, 110) == (110, 'known_good')
+    assert mapper.choose_latency(None, None) == (None, 'unknown')
+
+
+def test_a_plugin_the_vstmain_facts_name_goes_to_that_generator(monkeypatch):
+    pytest.importorskip('pefile')       # the discovery modules' own requirements (tools/plugin-mapper/requirements.txt)
+    pytest.importorskip('capstone')
+    monkeypatch.setattr(sys, 'path', sys.path[:])                        # facts_family adds the discovery directory
+    assert mapper.facts_family('UAD Ocean Way Studios') == 'vstmain'
+    assert mapper.facts_family('UAD Oxford SuprEsser DS') == 'vstmain'
+    assert mapper.facts_family('UAD AMS Neve DFC Channel Strip') is None     # hand-written JUCE facts: its structure decides
+
+
+def test_juce_and_sonnox_plugins_answer_the_latency_query_too(monkeypatch):
+    pytest.importorskip('unicorn')      # run_profile imports the emulator (tools/plugin-mapper/requirements.txt)
+    monkeypatch.syspath_prepend(str(PKG / 'executor'))
+    import run_profile
+
+    class Handler:                      # a CUADPlugCallbackHandler whose slot 4 answers 22
+        handler = 0x1000
+        calls = []
+
+        def rq(self, address):
+            return {0x1000: 0x2000, 0x2000 + run_profile.HANDLER_LATENCY: 0x3000}[address]
+
+        def call(self, function, *args):
+            self.calls.append((function, args))
+            return 22
+
+    juce = dict(framework='DSPAudioProcessor', dspap=dict(vstmain=dict(interface_version=0x67)))
+    assert run_profile.reported_latency(Handler(), juce) == 22
+    assert run_profile.reported_latency(Handler(), dict(framework='DSPAudioProcessor', dspap={})) == 22
+    assert run_profile.reported_latency(Handler(), dict(framework='VST2IUADPlug')) == 22
+    older = dict(framework='DSPAudioProcessor', dspap=dict(vstmain=dict(interface_version=0x66)))
+    assert run_profile.reported_latency(Handler(), older) is None          # slot 4 is its start-up there
+    oldest = dict(framework='DSPAudioProcessor', dspap=dict(vstmain=dict(interface_version=0x65)))
+    assert run_profile.reported_latency(Handler(), oldest) is None         # older still: not asked
+    assert run_profile.reported_latency(Handler(), dict(framework='Softube')) is None
+
+
+class MissingModule:
+    """An import hook: vstmain_profiles fails as it does when the module `name` it imports is not installed."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'vstmain_profiles':
+            raise ModuleNotFoundError(f"No module named '{self.name}'", name=self.name)
+
+
+def test_only_a_missing_requirement_leaves_the_facts_family_undecided(monkeypatch):
+    monkeypatch.setattr(sys, 'path', sys.path[:])
+    for missing in ('capstone', 'capstone.x86', 'pefile'):
+        with monkeypatch.context() as patch:
+            patch.delitem(sys.modules, 'vstmain_profiles', raising=False)
+            patch.setattr(sys, 'meta_path', [MissingModule(missing)] + sys.meta_path)
+            assert mapper.facts_family('UAD Ocean Way Studios') is None
+    with monkeypatch.context() as patch:                                # another module missing: a fault
+        patch.delitem(sys.modules, 'vstmain_profiles', raising=False)
+        patch.setattr(sys, 'meta_path', [MissingModule('some_other_module')] + sys.meta_path)
+        with pytest.raises(ModuleNotFoundError, match='some_other_module'):
+            mapper.facts_family('UAD Ocean Way Studios')
+    monkeypatch.setitem(sys.modules, 'vstmain_profiles', types.ModuleType('vstmain_profiles'))
+    with pytest.raises(ImportError, match='KNOWN'):                     # there, but without its facts: a fault
+        mapper.facts_family('UAD Ocean Way Studios')
+
+    def fault(name):
+        raise ValueError('a fault in vstmain_profiles')
+    broken = types.ModuleType('vstmain_profiles')
+    broken.__getattr__ = fault
+    monkeypatch.setitem(sys.modules, 'vstmain_profiles', broken)
+    with pytest.raises(ValueError, match='a fault'):                    # not swallowed: the run stops where it is
+        mapper.facts_family('UAD Ocean Way Studios')
+    known = types.ModuleType('vstmain_profiles')
+    known.KNOWN = {'UAD Ocean Way Studios': {}}
+    monkeypatch.setitem(sys.modules, 'vstmain_profiles', known)
+    assert mapper.facts_family('UAD Ocean Way Studios') == 'vstmain' and mapper.facts_family('UAD X') is None
 
 
 def test_a_map_is_current_until_one_of_its_inputs_changes(tmp_path):
@@ -135,3 +221,46 @@ def test_stage_copies_what_mapping_reads(tmp_path):
     (dlls / f'{names[0]}.dll').unlink()   # uninstalled since
     assert mapper.stage(['--from', str(root), '--to', str(to)]) == 0
     assert not (to / f'Program Files/Universal Audio/Powered Plugins/UAD-2 Powered Plugins/{names[0]}.dll').exists()
+
+
+CALLS = None
+
+
+def _fake_learn(path, changes):
+    """Stands in for tables.learn_bundle in the mapper's forked workers (reports through a file)."""
+    import table_capture
+    with open(CALLS, 'a') as f:
+        f.write(path.name + '\n')
+    digest = mapper.sha(path)
+    if 'refused' in path.name:
+        return dict(bundle_sha256=digest, status='refused', reason='block 0x5 depends on two continuous controls')
+    table_capture.write(table_capture.sidecar_path(path), dict(bundle_sha256=digest, gate={'status': 'pass'}), [1])
+    return dict(bundle_sha256=digest, status='pass', bytes=1, changes=changes, seconds=0)
+
+
+def test_tables_are_learned_once_per_bundle_and_refusals_recorded(tmp_path, monkeypatch):
+    global CALLS
+    sys.path.insert(0, str(PKG / 'executor'))
+    calls = CALLS = tmp_path / 'calls'
+    monkeypatch.setattr(mapper, '_learn_tables', _fake_learn)
+    files = ['x-mono-runtime-bundle.json', 'refused-mono-runtime-bundle.json']
+    for file in files:
+        (tmp_path / file).write_text('{}')
+    index = mapper.load_index(tmp_path)
+    index.update(uad_sdk=str(tmp_path / 'UAD2SDK.dll'),
+                 bundles=[dict(name=f'UAD {f[0]}', layout='mono', file=f) for f in files])
+    mapper.save(tmp_path / mapper.INDEX, index)
+
+    def run(*extra):
+        assert mapper.main(['tables', '--out', str(tmp_path), '--workers', '2', '--changes', '10', *extra]) == 0
+        return mapper.load_index(tmp_path)['tables'], sorted(calls.read_text().split()) if calls.exists() else []
+    tables, learned = run()
+    assert tables[files[0]]['status'] == 'pass' and (tmp_path / (files[0] + '.tables')).is_file()
+    assert tables[files[1]] == dict(bundle_sha256=mapper.sha(tmp_path / files[1]), status='refused',
+                                    reason='block 0x5 depends on two continuous controls')
+    calls.unlink()
+    assert run()[1] == []                                          # current tables, same refusal: nothing to do
+    assert run('--retry-failures')[1] == [files[1]]
+    calls.unlink()
+    (tmp_path / files[0]).write_text('{"rebuilt": true}')
+    assert run()[1] == [files[0]]                                  # a rebuilt bundle is learned again

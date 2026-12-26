@@ -398,10 +398,23 @@ else
 \tcase USB_ID(0x2b5a, 0x0002): /* Universal Audio Twin USB */\
 \tcase USB_ID(0x2b5a, 0x000f): /* Universal Audio Twin X USB */' "$SRC/format.c"
 
-    # Patch 2: Skip implicit feedback for UA USB devices (EP 0x83 conflict)
-    # The device declares EP 0x83 as "Implicit feedback Data" but handles its
-    # own clock — snd-usb-audio trying to use it as feedback kills playback.
-    # Two patches: implicit.c table entry + endpoint.c compatibility bypass.
+    # Patch 2: implicit feedback on EP 0x83.
+    # The devices declare capture EP 0x83 as "Implicit feedback Data": playback
+    # is meant to be paced from the capture stream.
+    #
+    # Apollo Solo USB (0x000d): implicit feedback stays ON, with one fix. The
+    # kernel picks the capture format to sync to by channel count, so for
+    # 6-channel playback it takes the 6-channel capture altset 3. The Solo
+    # only streams its 10-channel altset 1: on altset 3 xhci reports "buffer
+    # overrun" on the endpoint and playback never starts. Pinning the sync
+    # format to altset 1 makes it work. With implicit feedback skipped (the
+    # earlier patch), playback ran on the host clock, capture drifted against
+    # it by about one frame every 5.7 s, and each time the device corrected
+    # the capture stream slipped by one channel: a click in every recording.
+    #
+    # Twin USB / Twin X USB (0x0002, 0x000f): not tested with implicit
+    # feedback, so they keep the skip (implicit.c table entry) and the
+    # endpoint.c compatibility bypass it needs.
     #
     # Every re.subn() below returns the replacement count — we assert exactly
     # one match and sys.exit(2) on mismatch so silent regex drift never ships
@@ -420,16 +433,29 @@ def patch(path, pattern, repl, label):
 # --- implicit.c: add SKIP_DEV entries to playback quirk table ---
 patch('$SRC/implicit.c',
     r'([ \t]*\{[ ]?\}[ \t]*/\*\s*terminator\s*\*/)',
-    '\tIMPLICIT_FB_SKIP_DEV(0x2b5a, 0x000d), /* Universal Audio Apollo Solo USB */\n'
     '\tIMPLICIT_FB_SKIP_DEV(0x2b5a, 0x0002), /* Universal Audio Twin USB */\n'
     '\tIMPLICIT_FB_SKIP_DEV(0x2b5a, 0x000f), /* Universal Audio Twin X USB */\n'
     r'\1',
     'implicit.c SKIP_DEV')
 
-# --- endpoint.c: allow EP reuse for UA devices (skip compat check) ---
+# --- implicit.c: Solo USB syncs playback to capture altset 1 (10 channels) ---
+patch('$SRC/implicit.c',
+    r'\n([ \t]*)if \(score > high_score\) \{',
+    '\n'
+    r'\1/* Universal Audio Apollo Solo USB: only capture altset 1 streams */' '\n'
+    r'\1if (score && chip->usb_id == USB_ID(0x2b5a, 0x000d))' '\n'
+    r'\1\tscore = (fp->altsetting == 1) ? 3 : 0;' '\n'
+    r'\1if (score > high_score) {',
+    'implicit.c Solo USB sync altset')
+
+# --- endpoint.c: allow EP reuse for the Twin USB models (skip compat check) ---
+# Not for the Solo USB: with implicit feedback on, its playback and capture
+# share EP 0x83 with one compatible setup, and the check has to hold.
 patch('$SRC/endpoint.c',
     r'if \(!endpoint_compatible\(ep,\s*fp,\s*params\)\)',
-    'if (!endpoint_compatible(ep, fp, params) &&\n\t\t    USB_ID_VENDOR(chip->usb_id) != 0x2b5a)',
+    'if (!endpoint_compatible(ep, fp, params) &&\n'
+    '\t\t    !(USB_ID_VENDOR(chip->usb_id) == 0x2b5a &&\n'
+    '\t\t      chip->usb_id != USB_ID(0x2b5a, 0x000d)))',
     'endpoint.c compat bypass')
 
 # --- quirks.c: add IFACE_SKIP_CLOSE for UA devices ---

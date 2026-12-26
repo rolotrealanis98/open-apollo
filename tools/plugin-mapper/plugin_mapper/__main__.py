@@ -3,6 +3,7 @@
   python3 -m plugin_mapper --from ROOT [--out DIR] [--all | --only NAME ...] [--authorized auto|all|FILE]
                            [--workers N] [--markers] [--force] [--retry-failures]
   python3 -m plugin_mapper stage --from ROOT --to DIR [--all]
+  python3 -m plugin_mapper tables [--out DIR] [--only NAME ...] [--force] [--retry-failures]
 
 ROOT is the Windows install root (a mounted Windows partition or a Wine drive_c), or a copy
 `stage` made of the files the mapper reads from it (the plug-in DLLs, UAD2SDK.dll and the few data
@@ -27,7 +28,7 @@ from pathlib import Path
 
 PKG = Path(__file__).resolve().parent
 sys.path[:0] = [str(PKG), str(PKG / 'carrier')]
-from build_bundle import build  # noqa: E402
+from build_bundle import build, choose_latency  # noqa: E402
 
 REPO = PKG.parents[2]
 # Bumped whenever a change here, in discovery, execution or the carrier changes what a map holds.
@@ -42,14 +43,18 @@ DEFAULT_SPECS = next((p for p in (Path('/usr/share/open-apollo/plugin-specs'),
 DEFAULT_STORE = Path('/lib/firmware/universal-audio/plugins')
 DEFAULT_TEXTS = Path(os.environ.get('OA_PLUGIN_ART') or Path.home() / '.local/share/open-apollo/generated') / 'Text'
 KNOWN_GOOD = REPO / 'mixer-engine/device_maps/native_known_good.json'
-GENERATORS = ('dspaudioprocessor', 'vst2', 'vst2_bx', 'vst2_relab', 'vstmain', 'paramobj', 'sonnox')
+GENERATORS = ('dspaudioprocessor', 'vst2', 'vst2_bx', 'vst2_relab', 'vstmain', 'paramobj', 'sonnox', 'softube')
 WHOLE_SET = ('paramobj', 'vst2_relab')  # these generators take no --plugin and build their pinned set
 SLOT = '/devices/0/inputs/0/effects/0'
 DLL_DIR = ('Program Files', 'Universal Audio', 'Powered Plugins', 'UAD-2 Powered Plugins')
 SDK = ('Windows', 'System32', 'UAD2SDK.dll')
 # Data files a plug-in's own code opens (relative to ROOT); staged with the DLLs.
 DATA_FILES = (('Program Files (x86)', 'Universal Audio', 'Powered Plugins', 'Data', 'Ocean Way Studios',
-               'OceanWayStudios.irz'),)
+               'OceanWayStudios.irz'),
+              ('Program Files (x86)', 'Universal Audio', 'Powered Plugins', 'Data', 'Capitol Chambers',
+               'CapitolChambers.irz'),
+              ('Program Files (x86)', 'Universal Audio', 'Powered Plugins', 'Data', 'Hitsville Chambers',
+               'HitsvilleChambers.irz'))
 INDEX = 'index.json'
 INDEX_SCHEMA = 'open-apollo-plugin-bundles/2'
 
@@ -127,6 +132,46 @@ def run(command, env, cwd=None, log=None):
 
 # ── Cache ──────────────────────────────────────────────────────────────
 
+def discovery_path():
+    """The discovery generators' directory on sys.path, for the family checks that import them here."""
+    if str(PKG / 'discovery') not in sys.path:
+        sys.path.append(str(PKG / 'discovery'))
+
+
+def structural_family(dll):
+    """The discovery family a plug-in's own structure names, for a plug-in with no known-good
+    entry, as classify_vst2_iuadplug.py tells from its RTTI: 'vst2_bx' when it is built on
+    Brainworx's adapter (UADAdapter with a BXEffect), 'dspaudioprocessor' on JUCE (whose
+    generator then wants the plug-in's hand-written facts in dspaudioprocessor_profiles.KNOWN,
+    and says so), 'softube' on Softube's engine (CSoftubeEffectUAD).  None for the rest, which
+    stay 'generic' (UA's own framework); a Relab or plain VST plug-in still needs an entry."""
+    try:
+        discovery_path()
+        from classify_vst2_iuadplug import classify, cols, vtables
+        from dspaudioprocessor_profiles import Image as DiscoveryImage
+        img = DiscoveryImage(Path(dll))
+        sub_family, _evidence = classify(img, vtables(img, cols(img)))
+    except Exception:       # noqa: BLE001 - not an IUADPlug plug-in, or no RTTI: generic it is
+        return None
+    return {'B': 'vst2_bx', 'DSPAP': 'dspaudioprocessor', 'Softube': 'softube'}.get(sub_family)
+
+
+def facts_family(name):
+    """'vstmain' for a plug-in vstmain_profiles.KNOWN describes: its original VSTPluginMain builds the
+    effect, which its JUCE structure alone would not say (structural_family names those
+    'dspaudioprocessor').  Ocean Way Studios has facts there and no known-good entry.  Only a
+    missing requirement of the generator (capstone, pefile) leaves the family undecided here; any
+    other fault in vstmain_profiles stops the run where it happens."""
+    discovery_path()
+    try:
+        from vstmain_profiles import KNOWN
+    except ModuleNotFoundError as error:
+        if (error.name or '').split('.')[0] not in ('capstone', 'pefile'):
+            raise
+        return None
+    return 'vstmain' if name in KNOWN else None
+
+
 def cache_key(dll_sha256, sdk_sha256, known_entry):
     """What a plug-in's maps depend on besides the mapper's own code: its DLL, UAD2SDK.dll and the
     known-good facts built into the bundle (family, latency, DSP-owned word positions)."""
@@ -172,6 +217,10 @@ def merge(index, result):
         index['failures'][name] = dict(key=result['key'], reasons=result['failures'])
     index['mono_only'] = sorted((set(index['mono_only']) - {name}) | ({name} if result['mono_only'] else set()))
     index['waiting_for_licence'] = sorted(set(index['waiting_for_licence']) - {name})
+    disagreements = index.setdefault('latency_disagreements', {})
+    disagreements.pop(name, None)
+    if result.get('latency_disagreements'):
+        disagreements[name] = result['latency_disagreements']
     return index
 
 
@@ -275,7 +324,7 @@ class Mapper:
         shutil.rmtree(work, ignore_errors=True)
         env = dict(self.env, OA_MAPPER_WORK=str(work))
         item = self.inventory[name]
-        family = self.known.get(name, {}).get('family', 'generic')
+        family = item['family']
         # Whole-set generators check every member of their set against the inventory.
         members = [i for i in self.inventory.values() if i['family'] == family] if family in WHOLE_SET else [item]
         save(work / 'families/inventory.json', dict(schema='openapollo-local-inventory/1',
@@ -336,8 +385,13 @@ class Mapper:
                 result['mono_only'] = True  # the original descriptor is not 2-in/2-out: no stereo insert
                 continue
             metadata = json.loads(Path(profile['captured_metadata']['path']).read_text())
+            reported, listed = execution.get('reported_latency'), entry.get('latency_samples')
+            latency, source = choose_latency(reported, listed)
+            if reported is not None and listed is not None and reported != listed:
+                # The known-good list's figure was measured on an Apollo; the plug-in's own is what UA's host uses.
+                result.setdefault('latency_disagreements', {})[layout] = dict(plugin=reported, known_good=listed)
             try:
-                bundle = build(execution, profile, metadata, entry.get('latency_samples'), layout)
+                bundle = build(execution, profile, metadata, latency, layout, source)
             except ValueError as error:
                 result['failures'][layout] = str(error)
                 continue
@@ -346,6 +400,7 @@ class Mapper:
             file = f'{slug(name)}-{layout}-runtime-bundle.json'
             save(args.out / file, bundle)
             result['built'].append(dict(name=name, layout=layout, file=file, known_good=layout in entry.get('layouts', ()),
+                                        latency_samples=bundle['descriptor']['latency_samples'],
                                         latency_source=bundle['latency_source'], key=key))
         shutil.rmtree(work, ignore_errors=True)  # keep the logs of failures only
         return result
@@ -425,12 +480,79 @@ def stage(argv):
     return 0
 
 
+# ── Tables ─────────────────────────────────────────────────────────────
+
+def _learn_tables(path, changes):
+    import tables
+    return tables.learn_bundle(path, changes=changes, extra=dict(mapper=MAPPER_VERSION),
+                               log=lambda text: print(f'  {Path(path).name}: {text}', flush=True))
+
+
+def tables_command(argv):
+    """Emulator-free control tables (`<bundle>.tables`, tables.py) for mapped plug-ins: learned from
+    the emulator, written only when the differential gate passes; a refusal's reason goes to
+    index.json `tables`. The daemon then controls that plug-in without an emulator."""
+    ap = argparse.ArgumentParser(prog='python3 -m plugin_mapper tables', description=tables_command.__doc__)
+    ap.add_argument('--out', type=Path, default=DEFAULT_OUT)
+    ap.add_argument('--only', action='append', metavar='NAME', help='just this plug-in (repeatable; default every bundle)')
+    ap.add_argument('--changes', type=int, default=3000, help='random changes the gate compares (default 3000)')
+    ap.add_argument('--workers', type=int, default=default_workers())
+    ap.add_argument('--force', action='store_true', help='learn again even when the tables are current')
+    ap.add_argument('--retry-failures', action='store_true', help='learn again bundles refused with the same bundle')
+    args = ap.parse_args(argv)
+    lock = open(args.out / '.build.lock', 'a')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(f'A plug-in map build is running for {args.out}; try again when it is done.', flush=True)
+        return 1
+    index = load_index(args.out)
+    if not index.get('uad_sdk'):
+        ap.error(f'no plug-in maps in {args.out} (build them first)')
+    os.environ.setdefault('OA_UAD_SDK', index['uad_sdk'])  # read by the emulator at import
+    sys.path.insert(0, str(PKG / 'executor'))
+    from table_capture import load
+    done = index.setdefault('tables', {})
+    todo = []
+    for bundle in index['bundles']:
+        if args.only and bundle['name'] not in args.only:
+            continue
+        path = args.out / bundle['file']
+        digest = sha(path)
+        old = done.get(bundle['file'], {})
+        if not args.force and (load(path, digest) is not None
+                               or (old.get('status') == 'refused' and old.get('bundle_sha256') == digest
+                                   and not args.retry_failures)):
+            print(f"{bundle['file']}: {old.get('status', 'pass')} (unchanged)", flush=True)
+            continue
+        todo.append(path)
+    print(f'Learning tables for {len(todo)} bundles ({args.workers} at a time)…', flush=True)
+    import multiprocessing  # fork: the workers run this module's _learn_tables (no threads run here)
+    with concurrent.futures.ProcessPoolExecutor(max(1, min(args.workers, len(todo) or 1)),
+                                                mp_context=multiprocessing.get_context('fork')) as pool:
+        futures = {pool.submit(_learn_tables, path, args.changes): path for path in todo}
+        for future in concurrent.futures.as_completed(futures):
+            path = futures[future]
+            try:
+                record = future.result()
+            except Exception as error:  # a worker that died: one bundle must not stop the others
+                record = dict(bundle_sha256=sha(path), status='refused', reason=f'{type(error).__name__}: {error}')
+            index = load_index(args.out)
+            index.setdefault('tables', {})[path.name] = record
+            save(args.out / INDEX, index)
+            print(f"{path.name}: {record['status']}" + (f": {record['reason']}" if record['status'] != 'pass' else
+                  f" ({record['bytes'] / 1e6:.1f} MB, gate {record['changes']} changes, {record['seconds']} s)"), flush=True)
+    return 0
+
+
 # ── Main ───────────────────────────────────────────────────────────────
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['stage']:
         return stage(argv[1:])
+    if argv[:1] == ['tables']:
+        return tables_command(argv[1:])
     ap = argparse.ArgumentParser(prog='python3 -m plugin_mapper', description=__doc__.split('\n\n')[0])
     ap.add_argument('--from', dest='root', type=Path, required=True, help='Windows install root, or a staged copy')
     ap.add_argument('--out', type=Path, default=DEFAULT_OUT)
@@ -501,8 +623,6 @@ def main(argv=None):
             skipped[name] = 'no panel spec'
             continue
         digest = sha(dll)
-        key = keys[name] = cache_key(digest, sdk_sha256, known.get(name, {}))
-        state = None if args.force else cached(index, args.out, name, key, args.retry_failures)
         stem, spec = specs[name]
         try:
             metadata = metadata_from_spec(spec, args.texts)
@@ -513,7 +633,10 @@ def main(argv=None):
         meta_path = args.out / 'metadata' / (stem + '.json')
         if not meta_path.is_file() or json.loads(meta_path.read_text()) != metadata:
             save(meta_path, metadata)
-        family = known.get(name, {}).get('family', 'generic')
+        entry = known.get(name, {})
+        family = entry.get('family') or facts_family(name) or structural_family(dll) or 'generic'
+        key = keys[name] = cache_key(digest, sdk_sha256, dict(entry, family=family))
+        state = None if args.force else cached(index, args.out, name, key, args.retry_failures)
         if state is None or family in WHOLE_SET:
             # Whole-set families need every member's facts even when only one is mapped.
             record = dict(name=name, dll=dll.name, dll_sha256=digest, render_id_manifest=render_ids.get(name),
@@ -563,6 +686,9 @@ def main(argv=None):
         layouts = ', '.join(b['layout'] for b in result['built'])
         if result['built']:
             progress.finish(name, 'mapped')
+            for layout, d in result.get('latency_disagreements', {}).items():
+                print(f"  {name} ({layout}): reports a latency of {d['plugin']} samples; the known-good list "
+                      f"says {d['known_good']}. The map takes the plug-in's.", flush=True)
             if result['failures']:
                 print(f'  {name}: {layouts} only ({"; ".join(f"{k}: {v}" for k, v in result["failures"].items())})', flush=True)
         else:

@@ -225,9 +225,13 @@ _SYSTEM_INFO_EXT_OFF = 64 + 4 * len(_SYSTEM_INFO_TAIL)
 # reserved[2]; the size stays 148.
 #   fw_release  BAR0 0x0008, the firmware version word UA's driver reports
 #               (major [31:24], minor [23:16], build [15:0]; x4 0x0b0fc9b3
-#               = 11.15.51635).  fw_version is DSP 0's status word.
+#               = 11.15.51635).  fw_version is DSP 0's status word.  This is
+#               a release: the same word is shared by models built from one
+#               drop, so it does not identify a model.
 #   dev_info    BAR0 0x01AC for the types UA's driver reads it for, else
-#               0xFFFFFFFF; [19:16] feed the per-device firmware checks
+#               0xFFFFFFFF; [19:16] feed the per-device firmware checks.
+#               Together with the FirmwareUpdate*.bin board_info selector
+#               it is the per-model word (firmware_header.py).
 UA_FEAT_FW_RELEASE = 1 << 14
 # ABI 1.6: the load words of struct ua_dsp_info (see get_dsp_info)
 UA_FEAT_DSP_LOAD = 1 << 16
@@ -258,6 +262,7 @@ UA_FEAT2_PLUGIN_UNISON = 1 << 6
 UA_FEAT2_PLUGIN_ANALOG_LEASE = 1 << 7
 # UA_PLUGIN_INST_START: route an initialized staged instance (no anchor to swap from)
 UA_FEAT2_PLUGIN_START_STAGED = 1 << 8
+UA_FEAT2_PLUGIN_VIRTUAL_INPUTS = 1 << 9
 
 # UA_IOCTL_BOARD_QUERY (ABI 1.8, UA_FEAT2_PLUGIN_HOST): the device's own
 # per-plug-in authorization answer, read fresh by the driver every time.
@@ -5032,7 +5037,7 @@ class HardwareRouter:
         the number of controls written.  Input faders, pans and mutes are
         pushed by the init path itself; this adds device-level settings,
         aux buses, input and aux sends (both of the CUE 3/4 sub-params too),
-        solo, the CUE/headphone-source/line-out/alt-monitor outputs and the
+        solo, the CUE/headphone-source-and-level/line-out/alt-monitor outputs and the
         talkback configuration.
         """
         if not self.state_tree:
@@ -5138,7 +5143,7 @@ class HardwareRouter:
             if role and role[0] == "cue":
                 wanted = ("MixToMono", "MixInSource", "OutputDestination")
             elif role and role[0] == "hp":
-                wanted = ("MixInSource",)
+                wanted = ("MixInSource", "CRMonitorLevel")
             elif role and role[0] == "monitor":
                 wanted = ("MixInSource", "Pad", "MirrorsToDigital",
                           "CRPGABypass", "DigitalOutputMode")
