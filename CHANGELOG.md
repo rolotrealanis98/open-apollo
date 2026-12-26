@@ -73,6 +73,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   kernel's channel-count match took the 6-channel altset 3, which is why feedback failed
   before). Re-run `install-usb.sh` to rebuild the module. The Twin USB models are not tested
   and keep the skip.
+- Apollo Solo USB: each control read the mixer daemon sends on interface 0 makes the capture
+  stream slip by one channel for a few samples (a click in the recording), and the idle daemon
+  sent five a second: the 250 ms watchdog probe and the 1 Hz sample-rate read. With
+  `UA_USB_QUIET_PROBE=1` in the daemon's environment the watchdog looks for the device in
+  sysfs and the rate is read once per connection. Off by default.
 - Plug-in mapper: a plug-in that `vstmain_profiles.KNOWN` describes is mapped by that generator
   when it has no known-good entry; its JUCE structure sent it to the `dspaudioprocessor` one,
   so `--all` could not map Ocean Way Studios. Only a missing requirement of that generator
