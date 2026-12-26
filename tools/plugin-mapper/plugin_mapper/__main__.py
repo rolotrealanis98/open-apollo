@@ -165,7 +165,9 @@ def facts_family(name):
     discovery_path()
     try:
         from vstmain_profiles import KNOWN
-    except ImportError:
+    except ModuleNotFoundError as error:
+        if (error.name or '').split('.')[0] not in ('capstone', 'pefile'):
+            raise
         return None
     return 'vstmain' if name in KNOWN else None
 

@@ -63,10 +63,32 @@ def test_juce_and_sonnox_plugins_answer_the_latency_query_too(monkeypatch):
     assert run_profile.reported_latency(Handler(), dict(framework='Softube')) is None
 
 
+class MissingModule:
+    """An import hook: vstmain_profiles fails as it does when the module `name` it imports is not installed."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'vstmain_profiles':
+            raise ModuleNotFoundError(f"No module named '{self.name}'", name=self.name)
+
+
 def test_only_a_missing_requirement_leaves_the_facts_family_undecided(monkeypatch):
     monkeypatch.setattr(sys, 'path', sys.path[:])
-    monkeypatch.setitem(sys.modules, 'vstmain_profiles', None)          # cannot be imported: capstone or pefile missing
-    assert mapper.facts_family('UAD Ocean Way Studios') is None
+    for missing in ('capstone', 'capstone.x86', 'pefile'):
+        with monkeypatch.context() as patch:
+            patch.delitem(sys.modules, 'vstmain_profiles', raising=False)
+            patch.setattr(sys, 'meta_path', [MissingModule(missing)] + sys.meta_path)
+            assert mapper.facts_family('UAD Ocean Way Studios') is None
+    with monkeypatch.context() as patch:                                # another module missing: a fault
+        patch.delitem(sys.modules, 'vstmain_profiles', raising=False)
+        patch.setattr(sys, 'meta_path', [MissingModule('some_other_module')] + sys.meta_path)
+        with pytest.raises(ModuleNotFoundError, match='some_other_module'):
+            mapper.facts_family('UAD Ocean Way Studios')
+    monkeypatch.setitem(sys.modules, 'vstmain_profiles', types.ModuleType('vstmain_profiles'))
+    with pytest.raises(ImportError, match='KNOWN'):                     # there, but without its facts: a fault
+        mapper.facts_family('UAD Ocean Way Studios')
 
     def fault(name):
         raise ValueError('a fault in vstmain_profiles')
