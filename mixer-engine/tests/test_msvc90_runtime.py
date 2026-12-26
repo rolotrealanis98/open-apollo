@@ -150,6 +150,9 @@ def test_numbers_are_read_as_the_runtime_reads_them(m90, cap):
     s = istream(m90, cap, b'99999999999 5', at=0x700)
     call(cap, read_int, s, value)                       # outside int: the same
     assert i32(cap, value) == -7 and state(m90, cap, s) == C.FAIL
+    pos = cap.stream(s)['pos']
+    call(cap, read_int, s, value)                       # a failed stream: the 5 stays unread, the variable as it was
+    assert i32(cap, value) == -7 and state(m90, cap, s) == C.FAIL and cap.stream(s)['pos'] == pos
     s = istream(m90, cap, b'1.5e3', at=0x800)
     call(cap, read_float, s, value)
     assert f32(cap, value) == 1500.0 and state(m90, cap, s) == C.EOF

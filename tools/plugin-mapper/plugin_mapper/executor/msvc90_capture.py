@@ -180,6 +180,9 @@ class Msvc90Capture(ParamObjectsCapture):
         def read_number(pattern, pack):
             def run():          # operator>>(T&): skip white space, then the longest number; failbit when there is none
                 st = self.stream(a(0))
+                if st['state']:     # the sentry: a stream that is not good() reads nothing and leaves the variable alone
+                    st['state'] |= self.FAIL
+                    return a(0)
                 while st['pos'] < len(st['inp']) and st['inp'][st['pos']:st['pos'] + 1].isspace():
                     st['pos'] += 1
                 m = re.match(pattern, st['inp'][st['pos']:])
