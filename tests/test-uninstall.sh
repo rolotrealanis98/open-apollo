@@ -130,6 +130,7 @@ populate() {
              etc/wireplumber/wireplumber.conf.d/51-ua-apollo.conf \
              etc/wireplumber/main.lua.d/51-ua-apollo.lua \
              etc/pipewire/pipewire-pulse.conf.d/50-apollo-pulse-rules.conf \
+             etc/pipewire/pipewire-pulse.conf.d/51-apollo-async-pulse-streams.conf \
              usr/share/alsa/ucm2/ua_apollo/HiFi.conf usr/share/alsa/ucm2/conf.d/ua_apollo/ua_apollo.conf \
              etc/udev/rules.d/91-ua-apollo.rules etc/udev/rules.d/70-ua-apollo-access.rules \
              etc/udev/rules.d/60-thunderbolt-no-rtd3.rules etc/udev/rules.d/50-other.rules \
@@ -197,6 +198,7 @@ removed_all_but_data() {
              "$R"/etc/wireplumber/wireplumber.conf.d/51-ua-apollo.conf \
              "$R"/etc/wireplumber/main.lua.d/51-ua-apollo.lua \
              "$R"/etc/pipewire/pipewire-pulse.conf.d/50-apollo-pulse-rules.conf \
+             "$R"/etc/pipewire/pipewire-pulse.conf.d/51-apollo-async-pulse-streams.conf \
              "$H"/.config/wireplumber/wireplumber.conf.d/51-ua-apollo.conf \
              "$H"/.config/pipewire/pipewire.conf.d/apollo-io-map.conf \
              "$R"/usr/share/alsa/ucm2/ua_apollo "$R"/usr/share/alsa/ucm2/conf.d/ua_apollo \

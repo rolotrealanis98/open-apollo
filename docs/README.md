@@ -5,6 +5,8 @@
 | Document | What it covers |
 |---|---|
 | [Install guide](install.md) | Requirements, the setup wizard page by page, the command-line install, USB Apollos, updating and uninstalling, where every file goes, troubleshooting |
+| [Low latency](low-latency.md) | Small buffers (32 at 48 kHz), Input Delay Compensation, the latency reported to your DAW, measured round trips, and the graphics and desktop-audio settings that keep small buffers clean |
+| [Apollo Twin X Gen 1 on CachyOS](twin-x-gen1-cachyos.md) | Setup notes: each obstacle from a failed build (Clang/ld.lld kernel) to 4 ms round trips, with its cause and fix |
 | [open-apollo on Asahi Linux](asahi-linux.md) | Apple Silicon Macs: building and booting a kernel with Thunderbolt PCIe tunneling, then installing open-apollo on it |
 | [Getting a UAD install](uad-install.md) | The UAD install setup reads from: Windows on another partition or a boot disk, a Windows VM, a Wine prefix, or a copied folder; what setup takes from it |
 | [Getting help](../SUPPORT.md) | What to check first, and what to attach to an issue |

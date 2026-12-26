@@ -48,12 +48,16 @@ table.insert(alsa_monitor.rules, {
 })
 
 -- Latency the nodes add on top of what ALSA reports (PipeWire
--- latency.internal.*, pipewire-props(7)).  Only what the driver knows
--- (parity/12 L01/L05).  The figures are the macOS driver's, not yet measured
--- with a loopback on this driver, and they change only the latency PipeWire
--- reports to its clients (JACK port latency, pw-top), never the audio.  ALSA
--- reports the same numbers as snd_pcm_runtime.delay (module parameter
--- report_delay); see /proc/asound/cardN/clock.
+-- latency.internal.*, pipewire-props(7)): only what the driver knows
+-- (parity/12 L01/L05), until the mixer daemon starts.  The daemon then sets
+-- each node's ProcessLatency to the model's whole device latency
+-- (converters, DSP block, Input Delay Compensation; pipewire_state.
+-- sync_latency), which a loopback on an Apollo Twin X matches to 2 frames,
+-- and puts it back after a PipeWire restart.  Either way it changes only the
+-- latency PipeWire reports to its clients (JACK port latency, a DAW's
+-- recording offset, pw-top), never the audio.  ALSA reports the numbers below
+-- as snd_pcm_runtime.delay (module parameter report_delay); see
+-- /proc/asound/cardN/clock.
 --   playback: the FRAME_CFG safety offset: 8 frames at 44.1/48 kHz, 16 at
 --             88.2/96, 32 at 176.4/192 = 166.7 us in every band.  The DAC
 --             latency is not known yet and is not included.

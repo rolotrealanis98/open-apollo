@@ -250,7 +250,11 @@ detect_distro() {
     local kbuild="/lib/modules/$KERNEL/build"
     if [ -f "$kbuild/include/config/CC_IS_CLANG" ]; then
         KERNEL_CC="clang"
-        info "Kernel built with Clang — will use CC=clang for module build"
+        if [ -f "$kbuild/include/config/LD_IS_LLD" ]; then
+            info "Kernel built with Clang and ld.lld — will use LLVM=1 for module build"
+        else
+            info "Kernel built with Clang — will use CC=clang for module build"
+        fi
     else
         KERNEL_CC="gcc"
     fi
@@ -482,15 +486,25 @@ check_install_deps() {
 # ================================================================
 # Step 3: Build driver
 # ================================================================
+# The make argument that selects the toolchain a kernel tree was built with.
+kernel_toolchain_arg() {
+    local cfg="$1/include/config"
+    if [ -f "$cfg/CC_IS_CLANG" ] && [ -f "$cfg/LD_IS_LLD" ]; then
+        echo "LLVM=1"
+    elif [ -f "$cfg/CC_IS_CLANG" ]; then
+        echo "CC=clang"
+    fi
+}
+
 build_driver() {
     header "Building Driver"
 
     local build_output kdir_arg="" cc_arg=""
 
-    # Use clang if kernel was built with clang
-    if [ "$KERNEL_CC" = "clang" ]; then
-        cc_arg="CC=clang"
-    fi
+    # Build with the kernel's own toolchain: LLVM=1 when it was linked with
+    # ld.lld (an LTO kernel's objects are LLVM bitcode that GNU ld can't
+    # link), CC=clang for a Clang kernel linked with GNU ld.
+    cc_arg=$(kernel_toolchain_arg "/lib/modules/$KERNEL/build")
 
     # TEST_BUILD mode: find any installed kernel headers (for Docker containers
     # where the host kernel doesn't match the distro's headers package)
@@ -503,10 +517,8 @@ build_driver() {
             return 0
         fi
         kdir_arg="KDIR=$kdir"
-        # Re-check clang for test build kernel
-        if [ -f "$kdir/../include/config/CC_IS_CLANG" ] || [ -f "$(dirname "$kdir")/include/config/CC_IS_CLANG" ]; then
-            cc_arg="CC=clang"
-        fi
+        # Re-check the toolchain for the test build kernel
+        cc_arg=$(kernel_toolchain_arg "$kdir")
     fi
 
     make -C "$PROJECT_DIR/driver" $kdir_arg $cc_arg clean &>/dev/null || true

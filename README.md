@@ -130,7 +130,7 @@ Talkback audio routing, virtual/monitor loopback, parts of the console (see [con
 | Apollo x8p Gen 2 | Needs Testing |
 | Apollo x16 / Gen 2 | Needs Testing |
 | Apollo x16D | Needs Testing |
-| Apollo Twin X / Gen 2 | **Gen 2 Duo partially verified** — playback, Mic 1 capture and direct monitoring at 48 kHz with `input_strips=1` (after a power cycle with the driver loaded). Gen 1, other rates and digital I/O untested. |
+| Apollo Twin X / Gen 2 | **Partially verified** — Gen 2 Duo: playback, Mic 1 capture and direct monitoring at 48 kHz with `input_strips=1` (after a power cycle with the driver loaded). Gen 1 Duo (Thunderbolt): the same, plus Hi-Z, Virtual channels and 32/64-sample buffers (4.0/5.3 ms measured round trip, see [Low latency](docs/low-latency.md)). Other rates and digital I/O untested. |
 | Apollo Solo (Thunderbolt) | Needs Testing |
 | Apollo 8P (original) | Needs Testing |
 | Arrow | Needs Testing |
@@ -354,6 +354,7 @@ Plug-in panel specs live in their own repository,
 In this repository ([docs/README.md](docs/README.md) lists everything):
 
 - [Install guide](docs/install.md): requirements, the setup wizard, command-line and USB installs, uninstalling, troubleshooting
+- [Low latency](docs/low-latency.md): 32-sample buffers, Input Delay Compensation, the latency your DAW sees, and keeping graphics from causing glitches
 - [Getting a UAD install](docs/uad-install.md): dual boot, a Windows boot disk, a Windows VM, Wine, or a copied folder
 - [Getting help](SUPPORT.md): what to check first, and what to attach to an issue
 - [Mixer console](console-rs/README.md) and [what it controls](console-rs/WIRING.md)

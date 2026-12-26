@@ -1,0 +1,12 @@
+[Unit]
+Description=Open Apollo: output headroom from ~/.config/open-apollo/latency.json
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+ExecStart=%h/.local/bin/apollo-headroom
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
