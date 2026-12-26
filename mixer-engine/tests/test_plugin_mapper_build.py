@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -26,9 +27,10 @@ def test_the_plugin_s_own_latency_comes_before_the_listed_one():
     assert mapper.choose_latency(None, None) == (None, 'unknown')
 
 
-def test_a_plugin_the_vstmain_facts_name_goes_to_that_generator():
+def test_a_plugin_the_vstmain_facts_name_goes_to_that_generator(monkeypatch):
     pytest.importorskip('pefile')       # the discovery modules' own requirements (tools/plugin-mapper/requirements.txt)
     pytest.importorskip('capstone')
+    monkeypatch.setattr(sys, 'path', sys.path[:])                        # facts_family adds the discovery directory
     assert mapper.facts_family('UAD Ocean Way Studios') == 'vstmain'
     assert mapper.facts_family('UAD Oxford SuprEsser DS') == 'vstmain'
     assert mapper.facts_family('UAD AMS Neve DFC Channel Strip') is None     # hand-written JUCE facts: its structure decides
@@ -59,6 +61,46 @@ def test_juce_and_sonnox_plugins_answer_the_latency_query_too(monkeypatch):
     oldest = dict(framework='DSPAudioProcessor', dspap=dict(vstmain=dict(interface_version=0x65)))
     assert run_profile.reported_latency(Handler(), oldest) is None         # older still: not asked
     assert run_profile.reported_latency(Handler(), dict(framework='Softube')) is None
+
+
+class MissingModule:
+    """An import hook: vstmain_profiles fails as it does when the module `name` it imports is not installed."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'vstmain_profiles':
+            raise ModuleNotFoundError(f"No module named '{self.name}'", name=self.name)
+
+
+def test_only_a_missing_requirement_leaves_the_facts_family_undecided(monkeypatch):
+    monkeypatch.setattr(sys, 'path', sys.path[:])
+    for missing in ('capstone', 'capstone.x86', 'pefile'):
+        with monkeypatch.context() as patch:
+            patch.delitem(sys.modules, 'vstmain_profiles', raising=False)
+            patch.setattr(sys, 'meta_path', [MissingModule(missing)] + sys.meta_path)
+            assert mapper.facts_family('UAD Ocean Way Studios') is None
+    with monkeypatch.context() as patch:                                # another module missing: a fault
+        patch.delitem(sys.modules, 'vstmain_profiles', raising=False)
+        patch.setattr(sys, 'meta_path', [MissingModule('some_other_module')] + sys.meta_path)
+        with pytest.raises(ModuleNotFoundError, match='some_other_module'):
+            mapper.facts_family('UAD Ocean Way Studios')
+    monkeypatch.setitem(sys.modules, 'vstmain_profiles', types.ModuleType('vstmain_profiles'))
+    with pytest.raises(ImportError, match='KNOWN'):                     # there, but without its facts: a fault
+        mapper.facts_family('UAD Ocean Way Studios')
+
+    def fault(name):
+        raise ValueError('a fault in vstmain_profiles')
+    broken = types.ModuleType('vstmain_profiles')
+    broken.__getattr__ = fault
+    monkeypatch.setitem(sys.modules, 'vstmain_profiles', broken)
+    with pytest.raises(ValueError, match='a fault'):                    # not swallowed: the run stops where it is
+        mapper.facts_family('UAD Ocean Way Studios')
+    known = types.ModuleType('vstmain_profiles')
+    known.KNOWN = {'UAD Ocean Way Studios': {}}
+    monkeypatch.setitem(sys.modules, 'vstmain_profiles', known)
+    assert mapper.facts_family('UAD Ocean Way Studios') == 'vstmain' and mapper.facts_family('UAD X') is None
 
 
 def test_a_map_is_current_until_one_of_its_inputs_changes(tmp_path):
