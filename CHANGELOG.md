@@ -7,11 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Plug-in mapper: the Eventide H910 Harmonizer maps, on the VSTPluginMain route with a host for the
+  Visual C++ 2008 dynamic runtime it is built against (`executor/msvc90_capture.py`: the MSVCR90
+  start-up and C calls and the MSVCP90 strings and string streams its own code reaches). Its
+  pitch-control mode controls are swept with their mode selected (#127).
 - Plug-in mapper: the Oxford Envolution maps, on the VSTPluginMain route like the other Sonnox JUCE
   plug-ins (`vstmain_profiles.KNOWN`); its processor's latency, 22 samples, is checked at mapping
   time (#127).
 - Plug-in mapper: Softube-engine plug-ins map (`discovery/softube_profiles.py`, the family
-  `softube` from their structure, every fact found in the DLL): 24 of UA 11.8.3's 25, among them
+  `softube` from their structure, every fact found in the DLL): all 25 of UA 11.8.3's, among them
   the amp rooms, Marshalls, Tube-Techs and Chandlers. Their data modules, which the plug-in fills
   for the session's rate, are uploaded with a filler pool and then overwritten
   (`carrier/descriptor.py`, `host_filled`); the native carrier refuses them until it does that (#127).
@@ -46,6 +50,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   each VST 2.4 effect for its `initialDelay`; an IUADPlug one answers through its handler), over
   the known-good list's figure, which was measured on an Apollo. The mapper says where the two
   disagree, and `index.json` records it per layout (#133).
+- Plug-in mapper: JUCE and Sonnox plug-ins (the DSPAudioProcessor family) report their latency at
+  mapping time too, through the same callback-handler query as UA's framework plug-ins; one
+  created with an interface older than 0x67 (Ocean Way Studios, 0x66) is not asked.
 - `docs/status/PLUGINS.md` groups every plug-in by support tier (controls verified on the Apollo,
   offered in the Console, mapped and waiting for a licence, held back, not buildable), computed by
   `tools/gen-status-graph.py` from `native_known_good.json`, the plug-in library and the measured
@@ -60,9 +67,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - A failed DSP sample-rate acknowledgement now keeps the input strip
   clock check closed until a successful send.
+- Driver: a cold start (the Apollo power-cycled, or its Thunderbolt link dropped) no longer
+  changes the preamps of inputs 1 and 2. The connect's capture-routing seed also wrote their gain,
+  HiZ impedance and knob steps, which put input 1 at 41 dB and a Hi-Z input 2 below its minimum.
+  It now skips those settings (S3, S13, S16, S17, S23), as it already skipped the monitor's.
+- Apollo Solo USB: clicks in every recording. Playback ran on the host clock, because
+  `install-usb.sh` skipped implicit feedback for the unit: capture drifted against playback by
+  about one frame every 5.7 s, and each time the capture stream slipped by one channel for a
+  few samples. The patched `snd-usb-audio` now keeps implicit feedback on for the Solo USB and
+  pins the sync format to the 10-channel capture altset 1, the only one the unit streams (the
+  kernel's channel-count match took the 6-channel altset 3, which is why feedback failed
+  before). Re-run `install-usb.sh` to rebuild the module. The Twin USB models are not tested
+  and keep the skip.
+- Apollo Solo USB: each control read the mixer daemon sends on interface 0 makes the capture
+  stream slip by one channel for a few samples (a click in the recording), and the idle daemon
+  sent five a second: the 250 ms watchdog probe and the 1 Hz sample-rate read. With
+  `UA_USB_QUIET_PROBE=1` in the daemon's environment the watchdog looks for the device in
+  sysfs and the rate is read once per connection. Off by default.
 - Plug-in mapper: a plug-in that `vstmain_profiles.KNOWN` describes is mapped by that generator
   when it has no known-good entry; its JUCE structure sent it to the `dspaudioprocessor` one,
-  so `--all` could not map Ocean Way Studios.
+  so `--all` could not map Ocean Way Studios. Only a missing requirement of that generator
+  (capstone, pefile) leaves the check undecided; any other fault in `vstmain_profiles` stops the run.
 - Plug-in mapper: a plug-in with no known-good entry takes its discovery family from its own
   structure (`classify_vst2_iuadplug.py`): the Brainworx-framework plug-ins (`vst2_bx`) map
   with `--all` instead of failing the generic family's RTTI check, and a JUCE one goes to
