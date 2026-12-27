@@ -1,0 +1,116 @@
+io_map		1 (descriptor layout)
+model		Apollo Twin MkII (device type 0x92)
+public_type	0x12
+rate		48000 Hz
+
+record: 16 ALSA channels, DMA frame 34 slots, S/PDIF mode
+  ch  0  slot  0  0x0001  MIC/LINE/HIZ 1
+  ch  1  slot  1  0x0002  MIC/LINE/HIZ 2
+  ch  2  slot 26  0x0901  MON L
+  ch  3  slot 27  0x0902  MON R
+  ch  4  slot 18  0x0701  VIRTUAL 1
+  ch  5  slot 19  0x0702  VIRTUAL 2
+  ch  6  slot 20  0x0703  VIRTUAL 3
+  ch  7  slot 21  0x0704  VIRTUAL 4
+  ch  8  slot 16  0x0501  S/PDIF L
+  ch  9  slot 17  0x0502  S/PDIF R
+  ch 10  slot 28  0x0201  AUX1 L
+  ch 11  slot 29  0x0202  AUX1 R
+  ch 12  slot 30  0x0203  AUX2 L
+  ch 13  slot 31  0x0204  AUX2 R
+  ch 14  slot 32  0x0b01  TALKBACK 1
+  ch 15  slot 33  0x0b02  TALKBACK 2
+record descriptor: 34 slots, word5 0x2
+  slot  0  0x0001  MIC/LINE/HIZ 1
+  slot  1  0x0002  MIC/LINE/HIZ 2
+  slot  2  0x0103  MIC/LINE 3
+  slot  3  0x0104  MIC/LINE 4
+  slot  4  0x0305  LINE 5
+  slot  5  0x0306  LINE 6
+  slot  6  0x0307  LINE 7
+  slot  7  0x0308  LINE 8
+  slot  8  0x0401  ADAT 1
+  slot  9  0x0402  ADAT 2
+  slot 10  0x0403  ADAT 3
+  slot 11  0x0404  ADAT 4
+  slot 12  0x0405  ADAT 5
+  slot 13  0x0406  ADAT 6
+  slot 14  0x0407  ADAT 7
+  slot 15  0x0408  ADAT 8
+  slot 16  0x0501  S/PDIF L
+  slot 17  0x0502  S/PDIF R
+  slot 18  0x0701  VIRTUAL 1
+  slot 19  0x0702  VIRTUAL 2
+  slot 20  0x0703  VIRTUAL 3
+  slot 21  0x0704  VIRTUAL 4
+  slot 22  0x0705  VIRTUAL 5
+  slot 23  0x0706  VIRTUAL 6
+  slot 24  0x0707  VIRTUAL 7
+  slot 25  0x0708  VIRTUAL 8
+  slot 26  0x0901  MON L
+  slot 27  0x0902  MON R
+  slot 28  0x0201  AUX1 L
+  slot 29  0x0202  AUX1 R
+  slot 30  0x0203  AUX2 L
+  slot 31  0x0204  AUX2 R
+  slot 32  0x0b01  TALKBACK 1
+  slot 33  0x0b02  TALKBACK 2
+
+playback: 10 ALSA channels, DMA frame 46 slots, S/PDIF mode
+  ch  0  slot  0  0x0901  MON L
+  ch  1  slot  1  0x0902  MON R
+  ch  2  slot 30  0x0a03  CUE2 L
+  ch  3  slot 31  0x0a04  CUE2 R
+  ch  4  slot 20  0x0701  VIRTUAL 1
+  ch  5  slot 21  0x0702  VIRTUAL 2
+  ch  6  slot 22  0x0703  VIRTUAL 3
+  ch  7  slot 23  0x0704  VIRTUAL 4
+  ch  8  slot 28  0x0a01  CUE1 L
+  ch  9  slot 29  0x0a02  CUE1 R
+playback descriptor: 46 slots, word5 0x0
+  slot  0  0x0901  MON L
+  slot  1  0x0902  MON R
+  slot  2  0x0301  LINE 1
+  slot  3  0x0302  LINE 2
+  slot  4  0x0303  LINE 3
+  slot  5  0x0304  LINE 4
+  slot  6  0x0305  LINE 5
+  slot  7  0x0306  LINE 6
+  slot  8  0x0307  LINE 7
+  slot  9  0x0308  LINE 8
+  slot 10  0x0401  ADAT 1
+  slot 11  0x0402  ADAT 2
+  slot 12  0x0403  ADAT 3
+  slot 13  0x0404  ADAT 4
+  slot 14  0x0405  ADAT 5
+  slot 15  0x0406  ADAT 6
+  slot 16  0x0407  ADAT 7
+  slot 17  0x0408  ADAT 8
+  slot 18  0x0501  S/PDIF L
+  slot 19  0x0502  S/PDIF R
+  slot 20  0x0701  VIRTUAL 1
+  slot 21  0x0702  VIRTUAL 2
+  slot 22  0x0703  VIRTUAL 3
+  slot 23  0x0704  VIRTUAL 4
+  slot 24  0x0705  VIRTUAL 5
+  slot 25  0x0706  VIRTUAL 6
+  slot 26  0x0707  VIRTUAL 7
+  slot 27  0x0708  VIRTUAL 8
+  slot 28  0x0a01  CUE1 L
+  slot 29  0x0a02  CUE1 R
+  slot 30  0x0a03  CUE2 L
+  slot 31  0x0a04  CUE2 R
+  slot 32  0x0a05  CUE3 L
+  slot 33  0x0a06  CUE3 R
+  slot 34  0x0a07  CUE4 L
+  slot 35  0x0a08  CUE4 R
+  slot 36  0x0c01  RESERVED 1
+  slot 37  0x0c02  RESERVED 2
+  slot 38  0x0c03  RESERVED 3
+  slot 39  0x0c04  RESERVED 4
+  slot 40  0x0c05  RESERVED 5
+  slot 41  0x0c06  RESERVED 6
+  slot 42  0x0c07  RESERVED 7
+  slot 43  0x0c08  RESERVED 8
+  slot 44  0x0c09  RESERVED 9
+  slot 45  0x0c0a  RESERVED 10

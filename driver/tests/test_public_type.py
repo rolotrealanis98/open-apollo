@@ -19,6 +19,8 @@ import csrc
 
 PREFIX = r'''
 #include <assert.h>
+#include <errno.h>
+typedef int s32;
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -28,10 +30,19 @@ typedef uint8_t u8;
 #define dev_info(dev, ...) ((void)(dev))
 struct pci_dev { int dev; };
 struct ua_device { bool fw_v2; u32 ext_caps, fpga_rev, device_type,
-		   public_type; struct pci_dev *pdev; };
+		   public_type, subsystem_id, num_dsps; struct pci_dev *pdev; };
 static u32 serial_type;
 static u32 ua_serial_lookup(struct ua_device *ua, bool verbose)
 { (void)ua; (void)verbose; return serial_type; }
+#define dev_warn dev_info
+#define dev_err dev_info
+static u32 mock_caps;
+static u32 ua_read(struct ua_device *ua, u32 offset)
+{
+	(void)ua;
+	assert(offset == UA_REG_EXT_CAPS);
+	return mock_caps;
+}
 '''
 
 MAIN = r'''
@@ -56,6 +67,29 @@ static u32 resolve(u32 family, u32 st, u32 fpga, u32 type)
 	return ua.device_type;
 }
 
+/* Native TB2 capture on MacBookPro11,3. Serial lookup returned zero. */
+static void test_twin_mkii_duo(void)
+{
+	struct ua_device ua = { .pdev = &pd, .subsystem_id = 0x000d,
+				.fpga_rev = 0x9c0c852b };
+
+	serial_type = 0;
+	mock_caps = 0x80e10211;
+	assert(ua_detect_capabilities(&ua) == 0);
+	assert(ua.fw_v2 && ua.num_dsps == 2);
+	assert(ua.public_type == 0x12);
+	assert(ua.device_type == UA_DEV_APOLLO_TWIN_MKII);
+
+	/* The subsystem alone must not pin this model. */
+	ua.device_type = 0;
+	mock_caps = (5u << 20) | (2u << 8);
+	assert(ua_detect_capabilities(&ua) == 0);
+	assert(ua.device_type == UA_DEV_APOLLO_TWIN);
+
+	mock_caps = UINT32_MAX;
+	assert(ua_detect_capabilities(&ua) == -ENODEV);
+}
+
 int main(void)
 {
 	const u32 old = 0x90000000;	/* old-format FPGA_REV: no type byte */
@@ -63,6 +97,8 @@ int main(void)
 
 	assert(ua_type_from_fpga_rev(x4_fpga) == 0x1F);
 	assert(ua_type_from_fpga_rev(old) == 9);
+
+	test_twin_mkii_duo();
 
 	/* plain families */
 	assert(pub(1, 0, old) == 0x05);
@@ -158,7 +194,7 @@ def defines():
     hdr = csrc.source('ua_apollo.h')
     return '\n'.join(re.findall(
         r'^#define (?:UA_DEV_\w+(?:\(pt\))?|UA_PUBLIC_DEVTYPE_BASE|'
-        r'UA_PUBTYPE_NONE)\s.*$', hdr, re.M)) + '\n'
+        r'UA_SUBSYS_\w+|UA_MAX_DSPS|UA_REG_EXT_CAPS|UA_PUBTYPE_NONE)\s.*$', hdr, re.M)) + '\n'
 
 
 def test_public_type_and_resolution():
@@ -166,8 +202,10 @@ def test_public_type_and_resolution():
     code = '\n'.join(csrc.extract(core, sig) for sig in (
         'static u32 ua_type_from_fpga_rev(',
         'static u32 ua_compute_public_type(',
-        'static void ua_resolve_public_model('))
-    csrc.build_and_run(PREFIX + defines() + code + MAIN)
+        'static void ua_resolve_public_model(',
+        'static void ua_read_serial_type(',
+        'static int ua_detect_capabilities('))
+    csrc.build_and_run(defines() + PREFIX + code + MAIN)
 
 
 def test_resolution_runs_after_the_public_type():

@@ -150,13 +150,18 @@ testers for the rest: see [Testing your Apollo](tools/TESTING.md).
 | Apollo Twin USB | Needs Testing |
 | Apollo Twin X USB | Needs Testing |
 
-### Thunderbolt 2 Devices (Not Supported)
+### Thunderbolt 2 devices
 
-Older Apollo models with **Thunderbolt 2** connections (Apollo Twin, Apollo 8, Apollo 16, Apollo Duo, Apollo Quad) are **not expected to work**, even with an Apple Thunderbolt 2 → 3 adapter.
+A Twin MkII DUO appeared in `lspci` on a MacBookPro11,3 running Linux
+over native Thunderbolt 2. A development build identified the model and
+reported the [48 kHz channel map](configs/pipewire/tests/twin-mkii-io_map-48k.txt).
+This observation covers one interface and host. Audio support on the
+standard installation remains unverified. Other Thunderbolt 2 models
+remain unsupported.
 
-The issue is not the driver — it's that **Linux does not enumerate Thunderbolt 2 PCIe devices** in most configurations. The Apollo will not appear in `lspci` output, so the driver has nothing to bind to. This has been confirmed by a community member testing an Apollo Twin (TB2) with an Apple adapter on a Linux laptop with Thunderbolt 3 ports — the install completed successfully but the device was never detected.
-
-If your Apollo uses a Thunderbolt 2 connector (Mini DisplayPort-shaped, not USB-C), you will likely hit this limitation. This project targets **Thunderbolt 3/4 Apollo models** (USB-C connector) on systems with native Thunderbolt 3 or 4 ports.
+A community member testing an Apollo Twin through an Apple adapter on
+a Thunderbolt 3 laptop saw no PCIe device. Check `lspci -nn -d 1a00:`
+on your system first. The driver needs a visible PCIe endpoint to bind.
 
 ## Install
 

@@ -5,9 +5,10 @@
 #   configs/pipewire/tests/run-dry-run-tests.sh            check
 #   configs/pipewire/tests/run-dry-run-tests.sh --update   rewrite the .expected files
 #
-# x4-io_map-*.txt are real captures from an Apollo x4; their .expected files
+# x4-io_map-48k.txt and x4-io_map-192k.txt are x4 captures. Their .expected files
 # were produced by the script as it was before it learned other models, so a
-# passing run shows the x4 result did not change.  The other fixtures are
+# passing run shows the x4 result did not change. twin-mkii-io_map-48k.txt
+# is a native Thunderbolt 2 capture on a Twin MkII DUO. Other maps are
 # synthesized from devices/*.json by tools/gen-io-map-fixture.py.
 # (The default run without --extra/--virtual is a subset of this output;
 # x4-virtual-auto.expected checks the default Virtual choice.)

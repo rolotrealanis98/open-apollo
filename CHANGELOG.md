@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Native Thunderbolt 2 report and regression tests for Apollo Twin MkII DUO
+  identification and 48 kHz channel mapping on a MacBookPro11,3.
 - Plug-in mapper: the Eventide H910 Harmonizer maps, on the VSTPluginMain route with a host for the
   Visual C++ 2008 dynamic runtime it is built against (`executor/msvc90_capture.py`: the MSVCR90
   start-up and C calls and the MSVCP90 strings and string streams its own code reaches). Its
