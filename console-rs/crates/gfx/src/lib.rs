@@ -657,13 +657,17 @@ mod correction_gpu_tests {
         // The text should look identical whether binding 0 is white or has no red channel.
         let mut list = DrawList::default();
         let red = Rgba::rgb8(255, 0, 0);
-        list.push(Draw::Text {
-            text: "O".into(),
-            style: rack::TextStyle { family: "Arial".into(), size: 20.0, bold: false, italic: false, color: red },
-            rect: Rect::new(0.0, 8.0, 32.0, 32.0),
-            align: rack::Align::Center,
-        });
+        // cosmic-text needs a font even to shape the reference frame.
+        if renderer.text.has_fonts() {
+            list.push(Draw::Text {
+                text: "O".into(),
+                style: rack::TextStyle { family: "Arial".into(), size: 20.0, bold: false, italic: false, color: red },
+                rect: Rect::new(0.0, 8.0, 32.0, 32.0),
+                align: rack::Align::Center,
+            });
+        }
         let text = render(&mut renderer, &list);
+        let reference_glyphs = renderer.stats.glyphs;
         list.push(Draw::Fill { rect: Rect::new(0.0, 0.0, 32.0, 8.0), color: red.with_alpha(0.5) });
         list.push(Draw::Image {
             key: key.into(),
@@ -682,7 +686,8 @@ mod correction_gpu_tests {
         check_pixel(4, [128, 0, 0, 255]);
         // The centre blends both texels equally, then composites at quarter opacity over red.
         check_pixel(12, [96, 16, 32, 255]);
-        if renderer.stats.glyphs == 0 {
+        assert_eq!(renderer.stats.glyphs, reference_glyphs);
+        if reference_glyphs == 0 {
             eprintln!("skipped glyph comparison: no usable system font");
             return;
         }
