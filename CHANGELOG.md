@@ -65,8 +65,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/status/PLUGINS.md` and the plug-in UI README.
 
 ### Fixed
-- `ua-engine` preserves meter readings received after the live tree is queued.
-  This fixes stale values for clients that subscribe before the first `Store::drain`.
 - Driver: a cold start (the Apollo power-cycled, or its Thunderbolt link dropped) no longer
   changes the preamps of inputs 1 and 2. The connect's capture-routing seed also wrote their gain,
   HiZ impedance and knob steps, which put input 1 at 41 dB and a Hi-Z input 2 below its minimum.
@@ -103,6 +101,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the model; the daemon now shows the driver's reason from `dsp_state` (#91).
 - `install.sh` on Asahi Linux: suggests `linux-asahi-headers` instead of `linux-headers`, and
   skips the Intel `iommu=pt` step on aarch64, where Apple's IOMMUs have no passthrough mode.
+- `ua-engine` preserves meter readings received after the live tree is queued.
+  This fixes stale values for clients that subscribe before the first `Store::drain`.
 
 ## [2.1.0] - 2026-10-19
 
