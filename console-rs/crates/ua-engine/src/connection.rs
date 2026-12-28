@@ -1108,6 +1108,7 @@ impl Task {
             return;
         }
         let tree = load.take().and_then(|l| l.tree).unwrap_or_default();
+        // Seed live meters here. By the time Store drains the tree, newer pushes may have arrived.
         self.meters.seed(&tree);
         let info = SnapshotInfo {
             source: Some(format!("live {}", self.endpoint)),

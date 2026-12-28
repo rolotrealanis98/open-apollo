@@ -130,11 +130,16 @@ fn meter_store_is_thread_safe() {
 
 #[test]
 fn meters_are_seeded_from_the_tree() {
-    let store = x4_store();
-    // The unit was offline at capture: meters read −77 in the tree.
-    let base = &store.topology().inputs[0].meters[0].base;
-    assert_eq!(store.meters().reading(base).level_db, -77.0);
-    assert_eq!(store.meters().reading(base).updates, 0);
+    let mut store = x4_store();
+    let meter = store.topology().inputs[0].meters[0].clone();
+    assert_eq!(store.meter(&meter.base).level_db, -77.0);
+
+    // Use a level above the default floor so a missing seed would fail the test.
+    let mut snapshot = store.snapshot(false);
+    snapshot.tree.set_value(&meter.level(), Value::Number(-24.0));
+    store.load(snapshot);
+    assert_eq!(store.meter(&meter.base).level_db, -24.0);
+    assert_eq!(store.meter(&meter.base).updates, 0);
 }
 
 #[test]
