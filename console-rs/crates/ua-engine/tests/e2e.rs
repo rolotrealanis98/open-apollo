@@ -24,6 +24,30 @@ fn live_store(server: &MockEngine, options: Options) -> Store {
     store
 }
 
+/// A client can subscribe through the connection before Store drains the live tree.
+#[test]
+fn live_tree_keeps_newer_meter_reading() {
+    let key = "/test/meters/0";
+    let level = format!("{key}/MeterLevel");
+    let mut tree = ua_engine::Tree::new();
+    tree.set_value(&level, (-52.0).into());
+    let server = MockEngine::start(tree, MockOptions::default()).unwrap();
+    let mut store = Store::new();
+    store.connect(server.endpoint(), Options::default());
+    let connection = store.connection().unwrap();
+    wait_until("tree queued", T, || connection.status() == ConnectionState::Ready);
+
+    // This meter is outside the automatic subscriptions, so draining cannot trigger a second reply.
+    assert_eq!(store.meter(key).level_db, -52.0);
+    server.push(&level, -12.0);
+    connection.send(ua_engine::Command::Subscribe(format!("{level}/value"))).unwrap();
+    wait_until("meter before drain", T, || store.meter(key).level_db == -12.0);
+    store.drain();
+    assert_eq!(store.status(), &Status::Live);
+    assert_eq!(store.meter(key).level_db, -12.0);
+    assert_eq!(store.value(&level), Some(&Value::Number(-52.0)));
+}
+
 #[test]
 fn store_goes_live_read_only() {
     let server = mock(MockOptions::default());

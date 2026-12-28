@@ -538,6 +538,7 @@ impl Store {
     pub fn load(&mut self, snapshot: Snapshot) {
         self.disconnect();
         let source = snapshot.info.source.clone().unwrap_or_else(|| "snapshot".into());
+        self.meters.seed(&snapshot.tree);
         self.install(snapshot.tree, snapshot.info);
         self.status = Status::Offline(source);
     }
@@ -827,7 +828,6 @@ impl Store {
     }
 
     fn install(&mut self, tree: Tree, info: SnapshotInfo) {
-        self.meters.seed(&tree);
         let mut info = info;
         if let Some(v) = tree.value("/Version").and_then(Value::as_str) {
             info.engine_version = Some(v.to_owned());
