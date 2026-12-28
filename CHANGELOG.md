@@ -46,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   at unity, left and right apart.
 
 ### Changed
+- Console skips unused texture reads when drawing solid panels and text.
 - Plug-in mapper: a map's latency is what the plug-in reports at mapping time (UA's host asks
   each VST 2.4 effect for its `initialDelay`; an IUADPlug one answers through its handler), over
   the known-good list's figure, which was measured on an Apollo. The mapper says where the two

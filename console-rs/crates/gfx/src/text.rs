@@ -184,6 +184,11 @@ impl TextSystem {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn has_fonts(&self) -> bool {
+        !self.fonts.db().is_empty()
+    }
+
     /// The R8 glyph atlas (bound next to every image texture; see the renderer's batching).
     pub fn atlas_view(&self) -> &wgpu::TextureView {
         &self.view

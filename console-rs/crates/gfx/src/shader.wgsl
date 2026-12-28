@@ -29,18 +29,17 @@ fn vs_main(v: VsIn) -> VsOut {
 }
 
 // mode 0: premultiplied RGBA image × tint; mode 1: R8 glyph coverage (atlas, binding 2) × colour;
-// mode 2: flat colour. `color` is straight alpha; output is premultiplied. Both textures are
-// sampled unconditionally (uniform control flow) so fills, text and one image share a draw call.
+// mode 2: flat colour. `color` is straight alpha; output is premultiplied.
+// Images and the atlas have a single mip with linear filtering. Explicit LOD
+// needs no implicit derivatives, so fills in this batch can skip both lookups.
 @fragment
 fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
-    let s = textureSample(tex, samp, i.uv);
-    let g = textureSample(glyphs, samp, i.uv).r;
     let pm = vec4<f32>(i.color.rgb * i.color.a, i.color.a);
     if (i.mode > 1.5) {
         return pm;
     }
     if (i.mode > 0.5) {
-        return pm * g;
+        return pm * textureSampleLevel(glyphs, samp, i.uv, 0.0).r;
     }
-    return s * pm;
+    return textureSampleLevel(tex, samp, i.uv, 0.0) * pm;
 }
