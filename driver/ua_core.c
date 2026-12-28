@@ -2498,6 +2498,12 @@ void ua_preamp_phantom_resync(struct ua_device *ua, unsigned int mask)
 		 "preamps: 48V re-applied after the cold start (preamp mask 0x%x)\n", on);
 }
 
+/* Phase accepts integer 0/1 or float bits for +1.0f (normal) / -1.0f (inverted). */
+static bool ua_preamp_phase_inverted(u32 value)
+{
+	return value == 1 || (value & BIT(31));
+}
+
 /**
  * ua_preamp_write_locked - write one input parameter (SEL131 type 1)
  * @ua: device (caller holds ua->lock)
@@ -2564,12 +2570,8 @@ static int ua_preamp_setting(struct ua_device *ua, unsigned int ch, u32 param_id
 		shift = (ch & 3) * 6;
 		hw_mask = (1u << param_id) << shift;
 
-		/*
-		 * Phase: the kext takes a float (+1.0f normal, -1.0f invert)
-		 * but the daemon sends an int (0 normal, 1 invert).
-		 */
 		if (param_id == UA_PREAMP_PARAM_PHASE)
-			flag_set = !!(value & BIT(31)) || value == 1;
+			flag_set = ua_preamp_phase_inverted(value);
 		else
 			flag_set = !!value;
 
@@ -3052,12 +3054,7 @@ ua_ioctl_set_mixer_param(struct ua_device *ua, unsigned long arg)
 			ctl_name = "Line %u LowCut Switch";
 			break;
 		case UA_PREAMP_PARAM_PHASE:
-			/*
-			 * Phase uses IEEE 754 float: 0x3f800000 = +1.0 (normal),
-			 * 0xbf800000 = -1.0 (inverted).  For ALSA cache, treat
-			 * negative float (bit 31 set) as "inverted".
-			 */
-			ua->audio.preamp[ch].phase = !!(param.value & BIT(31));
+			ua->audio.preamp[ch].phase = ua_preamp_phase_inverted(param.value);
 			ctl_name = "Line %u Phase Invert Switch";
 			break;
 		case UA_PREAMP_PARAM_CUSTOM:
