@@ -3216,6 +3216,13 @@ class HardwareRouter:
         lines = self._line_outputs()
         return lines.index(ch) // 2 if ch in lines else None
 
+    def _altmon_enabled(self, pair: int) -> bool:
+        """Like the Console's ALT count, accept either leg of the pair."""
+        start = 2 * pair
+        return any(self._truthy(self._tree_value(
+            f"/devices/0/outputs/{ch}/AltMonEnabled/value"))
+            for ch in self._line_outputs()[start:start + 2])
+
     # ── Solo recalculation ─────────────────────────────────────────
 
     @staticmethod
@@ -4209,7 +4216,10 @@ class HardwareRouter:
                 hw_value = MIRROR_SOURCE_MAP.get(source_str, 0xFFFFFFFF)
 
                 if hw_value == 0xFFFFFFFF:
-                    # "None" → disable mirror
+                    # 0x3b/0x3c also enable ALT 1/2. Clear the mirror
+                    # destination without undoing an enabled line pair.
+                    if enable is not None and self._altmon_enabled(cue_idx):
+                        enable = None
                     log.info("HW CUE%d: OutputDestination = %r → mirror disabled "
                              "(param=0x%02x, enable=%s, ch_idx=10)",
                              cue_idx + 1, value, param,

@@ -94,6 +94,42 @@ def test_x8p_headphone_level_param():
     assert MONITOR_PARAM["CRMonitorLevel"] not in params
 
 
+def test_twin_mkii_saved_cue_reset_keeps_alt_monitor(gen, tmp_path):
+    path = tmp_path / "twin.json"
+    path.write_text(gen.dump(gen.generate_for("apollo-twin-mkii")))
+    r, be = router_for(path)
+    tree = r.state_tree
+    tree.on_set = r.on_set
+    # Clear CUE 1 before assigning the line pair to ALT. Both changes
+    # persist, but restore visits the line outputs before CUE 1.
+    dest = f"{OUT}/2/OutputDestination/value"
+    tree.set(dest, "Line 1-2")
+    tree.set(dest, "None")
+    for ch in (0, 1):
+        tree.set(f"{OUT}/{ch}/AltMonEnabled/value", True)
+    tree.set("/devices/0/AltMonSelection/value", 1)
+    be.clear()
+    r.reapply_saved_state(dict(tree._dirty))
+    assert be.mixer_params == [
+        (2, 0, 0x3A, 1), (2, 0, 0x3B, 1), (2, 0, 0x3B, 1),
+        (2, 10, 0x2E, 0xFFFFFFFF)]
+    be.clear()
+    for ch in (0, 1):
+        tree.set(f"{OUT}/{ch}/AltMonEnabled/value", False)
+    assert be.mixer_params == [(2, 0, 0x3B, 0), (2, 0, 0x3B, 0)]
+
+
+@pytest.mark.parametrize("ch", [2, 3])
+def test_x4_cue_reset_preserves_only_its_enabled_alt_pair(ch):
+    r, be = router_for(X4)
+    r.state_tree.set(f"{OUT}/{ch}/AltMonEnabled/value", True)
+    r.on_set(f"{OUT}/14/OutputDestination/value", "None")
+    r.on_set(f"{OUT}/15/OutputDestination/value", "None")
+    assert be.mixer_params == [
+        (2, 10, 0x3B, 0), (2, 10, 0x2E, 0xFFFFFFFF),
+        (2, 10, 0x2F, 0xFFFFFFFF)]
+
+
 def test_roles_without_iotype_fall_back_to_names_and_the_level_carrier():
     tree = StateTree()
     for i, (name, level) in enumerate([("LINE 1", False), ("CUE 1", False),
