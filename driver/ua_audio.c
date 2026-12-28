@@ -2917,7 +2917,8 @@ static int ua_audio_rate_ack_send(struct ua_device *ua, unsigned int rate,
 	int ret = ua_dsp_send_rate_ack(ua, rate);
 
 	audio->rate_ack_sent++;
-	audio->rate_acked = rate;
+	/* A partial send invalidates even a previous ack at the same rate. */
+	audio->rate_acked = ret ? 0 : rate;
 	dev_info(&ua->pdev->dev, "rate ack %u Hz to the DSPs (%s)%s\n", rate,
 		 why, ret ? ": a ring was full" : "");
 	return ret;

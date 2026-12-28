@@ -1446,8 +1446,8 @@ struct ua_audio {
 	unsigned int stall_hist[5];         /* <10us, <50us, <100us, <1ms, >=1ms */
 	struct pm_qos_request *stall_qos;   /* stall_qos_us knob */
 	/* Rate ack {0x001A0002, rate} to every DSP (rate_ack_real) */
-	unsigned int rate_ack_sent;
-	unsigned int rate_acked;            /* rate of the last one, Hz */
+	unsigned int rate_ack_sent;         /* send attempts */
+	unsigned int rate_acked;            /* Hz, zero after a failed send */
 	/* Adopt the firmware's rate at the next connect (adopt_fw_rate) */
 	bool adopt_pending;
 };
