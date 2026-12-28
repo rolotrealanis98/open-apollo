@@ -69,6 +69,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   changes the preamps of inputs 1 and 2. The connect's capture-routing seed also wrote their gain,
   HiZ impedance and knob steps, which put input 1 at 41 dB and a Hi-Z input 2 below its minimum.
   It now skips those settings (S3, S13, S16, S17, S23), as it already skipped the monitor's.
+- Driver: ALSA now shows the Phase Invert switch as on when the mixer sets a preamp's
+  phase with integer `1`. Previously ALSA could skip the next request to turn it off.
 - Apollo Solo USB: clicks in every recording. Playback ran on the host clock, because
   `install-usb.sh` skipped implicit feedback for the unit: capture drifted against playback by
   about one frame every 5.7 s, and each time the capture stream slipped by one channel for a

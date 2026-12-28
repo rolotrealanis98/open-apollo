@@ -3,11 +3,13 @@ import csrc
 import khost
 
 
-def program(main):
+def program(main, extra=()):
     core=csrc.source('ua_core.c'); hdr=csrc.source('ua_apollo.h')
-    const='\n'.join(x for x in hdr.splitlines() if x.startswith('#define UA_PREAMP_PARAM_'))
+    const='\n'.join(x for x in hdr.splitlines()
+                    if x.startswith(('#define UA_PREAMP_PARAM_', '#define UA_MON_')))
     image=csrc.between(csrc.source('ua_plugin_host.h'),'#define UA_UNISON_SETTINGS','struct ua_plugin_host {')
     preamp=csrc.between(hdr,'struct ua_preamp_state {','/* Monitor section state cache')
+    preamp += csrc.extract(hdr, 'struct ua_monitor_state {') + ';\n'
     code=khost.PREFIX+const+'\n'+image+preamp+r'''
 #define UA_MAX_PREAMP_CH 8
 #define UA_MIXER_BATCH_COUNT 38
@@ -19,7 +21,7 @@ struct ua_plugin_host { u64 epoch; bool analog_write; };
 struct ua_device {
  struct pci_dev *pdev; struct mutex lock; struct ua_plugin_host *host;
  struct { unsigned int num_preamps,num_hiz; void *model;
-          struct ua_preamp_state preamp[8]; } audio;
+          struct ua_preamp_state preamp[8]; struct ua_monitor_state monitor; void *card; } audio;
  u64 mixer_rb_generation;
  bool mixer_ready,mixer_rb_seen,mixer_dirty;
  u32 mixer_seq_wr,mixer_val[38],mixer_mask[38],mixer_rb_data[40];
@@ -65,11 +67,12 @@ static void msleep(unsigned int ms) {
  assert(ms==5);sleeps++;if(!stall) read_device->mixer_rb_generation++;
 }
 '''
-    for sig in ('int ua_mixer_write_setting_locked(', 'static int ua_preamp_setting(',
+    for sig in ('int ua_mixer_write_setting_locked(', 'static bool ua_preamp_phase_inverted(',
+                'static int ua_preamp_setting(',
                 'void ua_unison_set_owned_locked(', 'int ua_unison_capture_locked(', 'static int ua_unison_write_image_locked(', 'static void ua_unison_changed_masks(', 'int ua_unison_apply_locked(',
                 'int ua_unison_patch_locked(', 'int ua_unison_drain(', 'int ua_unison_restore('):
         code+=csrc.extract(core,sig)
-    csrc.build_and_run(code+main,extra=('-Wno-unused-parameter','-Wno-unused-function','-fsanitize=address,undefined'))
+    csrc.build_and_run(code+main,extra=('-Wno-unused-parameter','-Wno-unused-function','-fsanitize=address,undefined', *extra))
 
 
 def test_actual_masks_restore_snapshot_cache_and_reject_whole_bad_journal():
@@ -209,3 +212,40 @@ int main(void) {
  return 0;
 }
 ''')
+
+
+def test_phase_ioctl_caches_the_inversion_written_to_the_preamp():
+    core = csrc.source('ua_core.c')
+    param = csrc.extract(csrc.source('ua_ioctl.h'), 'struct ua_mixer_param {')
+    # The DSP-only fallback compares unsigned num_preamps with a signed limit.
+    write = csrc.extract(core, 'int ua_preamp_write_locked(')
+    ioctl = csrc.extract(core, 'long\nua_ioctl_set_mixer_param(')
+    program(param + r''';
+#define copy_from_user(dst, src, n) (memcpy(dst, src, n), 0)
+#define ua_dsp_set_input_param(...) (-EINVAL)
+#define ua_monitor_set_param(...) (-EINVAL)
+#define ua_dsp_set_bus_enable(...) (-EINVAL)
+#define ua_audio_rate_ack_request(...) (-EINVAL)
+#define ua_io_map_digital_mode_changed(...) abort()
+#define ua_ctl_notify_name(...) abort()
+''' + write + ioctl + r'''
+int main(void) {
+ struct ua_plugin_host h = {0};
+ struct ua_device d = {.host = &h, .mixer_ready = true};
+ struct ua_mixer_param p = {.channel_type = 1, .param_id = UA_PREAMP_PARAM_PHASE};
+ const struct { u32 value; bool inverted; } cases[] = {
+  {1, true}, {0, false}, {0xbf800000, true}, {0x3f800000, false},
+ };
+ d.audio.num_preamps = 4;
+ for (unsigned int i = 0; i < ARRAY_SIZE(cases); i++) {
+  bool inverted = cases[i].inverted;
+  p.value = cases[i].value;
+  assert(ua_ioctl_set_mixer_param(&d, (unsigned long)&p) == 0);
+  assert(d.mixer_mask[0] == BIT(5));
+  assert(d.mixer_val[0] == (inverted ? BIT(5) : 0));
+  assert(d.audio.preamp[0].phase == inverted);
+  ua_mixer_flush_settings(&d);
+ }
+ return 0;
+}
+''', extra=('-Wno-sign-compare',))
